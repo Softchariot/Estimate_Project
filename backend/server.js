@@ -32,6 +32,7 @@ const {
 const {
   registerCivilEstimateImportRoutes,
 } = require("./civilEstimateImport");
+const { resolveLogicDocument } = require("./logicDocumentation");
 
 const app = express();
 const port = process.env.PORT || 4000;
@@ -5342,18 +5343,11 @@ app.put("/api/master-items/:id", async (req, res) => {
            "ItemCode" = $7,
            "ItemDescription" = $8,
            "ItemShortDescription" = $9,
-           ${
-             isNonDsrRegion(regionId)
-               ? `"LabourRate" = $10,
-           "EffectiveDate" = $11,
-           "MarkForDeletion" = false
-       WHERE "ItemId" = $12`
-               : `"CompletedRate" = $10,
+           "CompletedRate" = $10,
            "LabourRate" = $11,
            "EffectiveDate" = $12,
            "MarkForDeletion" = false
-       WHERE "ItemId" = $13`
-           }`,
+       WHERE "ItemId" = $13`,
       [
         regionId,
         parseOptionalNumber(body.CategoryId),
@@ -5366,9 +5360,7 @@ app.put("/api/master-items/:id", async (req, res) => {
         body.ItemShortDescription
           ? String(body.ItemShortDescription).trim()
           : null,
-        ...(isNonDsrRegion(regionId)
-          ? []
-          : [parseOptionalNumber(body.CompletedRate)]),
+        parseOptionalNumber(body.CompletedRate),
         parseOptionalNumber(body.LabourRate),
         parseItemEffectiveDate(body.EffectiveDate),
         itemId,
@@ -6312,6 +6304,7 @@ async function loadAbstractReportModel(projectId, subWorkId) {
       RateString: row.RateString || "",
       IsRA: Boolean(row.IsRA),
       Quantity: row.Quantity,
+      WorkAbstractId: row.WorkAbstractId,
     });
   }
 
@@ -6741,7 +6734,29 @@ function rupeeSpellSheet(workbook) {
   return sheet;
 }
 
-function writeMeasurementSheet(measureSheet, abstractSheet, sections) {
+function writeMeasurementValue(cell, value) {
+  if (value === null || value === undefined) return;
+  const text = String(value).trim();
+  if (!text) return;
+  if (/^-?\d+(\.\d+)?$/.test(text)) {
+    cell.value = Number(text);
+    cell.numFmt = "0.000";
+    return;
+  }
+  if (/^[+\-*/().\d\s]+$/.test(text) && /[+\-*/]/.test(text)) {
+    cell.value = { formula: text.replace(/^=/, "") };
+    cell.numFmt = "0.000";
+    return;
+  }
+  cell.value = text;
+}
+
+function writeMeasurementSheet(
+  measureSheet,
+  abstractSheet,
+  sections,
+  { withMeasurements = false, linesByAbstract = new Map() } = {},
+) {
   measureSheet.columns = [
     { width: 10 },
     { width: 15 },
@@ -6856,27 +6871,46 @@ function writeMeasurementSheet(measureSheet, abstractSheet, sections) {
       if (!entry.measured) return;
 
       const measureRows = [];
-      for (let i = 0; i < 3; i += 1) {
+      const storedLines = withMeasurements
+        ? linesByAbstract.get(Number(entry.workAbstractId)) || []
+        : [null, null, null];
+      storedLines.forEach((line) => {
         const blank = addRow();
         paint(blank, 1, 8, yellow);
+        if (line) {
+          blank.getCell(3).value = line.Description || "";
+          blank.getCell(3).alignment = {
+            horizontal: "left",
+            vertical: "top",
+            wrapText: true,
+          };
+          writeMeasurementValue(blank.getCell(4), line.Number);
+          writeMeasurementValue(blank.getCell(5), line.Length);
+          writeMeasurementValue(blank.getCell(6), line.Breadth);
+          writeMeasurementValue(blank.getCell(7), line.Height);
+        }
         for (let col = 5; col <= 8; col += 1) {
-          blank.getCell(col).numFmt = "0.000";
+          if (!blank.getCell(col).numFmt) blank.getCell(col).numFmt = "0.000";
         }
         blank.getCell(8).value = {
           formula: `PRODUCT(D${blank.number}:G${blank.number})`,
         };
+        blank.getCell(8).numFmt = "0.000";
         measureRows.push(blank.number);
-        blank.height = 18;
-      }
+        blank.height = line?.Description ? 28 : 18;
+      });
 
       const total = addRow();
       measureSheet.mergeCells(total.number, 4, total.number, 7);
       total.getCell(4).value = "Total for this Item: ";
       total.getCell(4).font = { bold: true };
       total.getCell(4).alignment = { horizontal: "right", vertical: "middle" };
-      total.getCell(8).value = {
-        formula: `SUM(H${measureRows[0]}:H${measureRows[2]})`,
-      };
+      total.getCell(8).value =
+        measureRows.length > 0
+          ? {
+              formula: `SUM(H${measureRows[0]}:H${measureRows[measureRows.length - 1]})`,
+            }
+          : 0;
       total.getCell(8).numFmt = "0.000";
       total.getCell(8).fill = lightBlue;
       total.height = 18;
@@ -6933,6 +6967,27 @@ function rupeesInWordsFormula(totalCell) {
     `IF(${rest}=0,"",${three(rest)})))&" Only"`
   );
 }
+
+app.get("/api/logic-documentation", async (req, res) => {
+  try {
+    await assertSuperAdminActor(
+      req.query.userId,
+      "Logic–Functionality is available to SuperAdmin only.",
+    );
+    const doc = resolveLogicDocument(req.query.process);
+    if (!doc) {
+      return res.status(404).json({ message: "Documentation was not found." });
+    }
+    const markdown = await fs.promises.readFile(doc.absolutePath, "utf8");
+    return res.json({
+      process: doc.process,
+      title: doc.title,
+      markdown,
+    });
+  } catch (error) {
+    return res.status(error.status || 500).json({ message: error.message });
+  }
+});
 
 app.get("/api/export-estimate-excel", async (req, res) => {
   const projectId = req.query.projectId || req.query.workId;
@@ -7095,6 +7150,7 @@ app.get("/api/export-estimate-excel", async (req, res) => {
           row: itemRow.number,
           measured: !isParent,
           height: itemRow.height,
+          workAbstractId: item.WorkAbstractId,
         });
         if (!isParent) {
           const rowNumber = itemRow.number;
@@ -7222,11 +7278,36 @@ app.get("/api/export-estimate-excel", async (req, res) => {
     };
     recapSheet.getRow(wordsRowNumber).height = 32;
 
+    const workId = Number(projectId);
     const measureSheet = workbook.addWorksheet("Measurements");
-    writeMeasurementSheet(measureSheet, sheet, measurementSections);
+    const withMeasurements =
+      String(req.query.withMeasurements || "").trim() === "1";
+    const linesByAbstract = new Map();
+    if (withMeasurements) {
+      const measurementRows = await pool.query(
+        `SELECT wm."WorkAbstractId", wm."Description", wm."Number",
+                wm."Length", wm."Breadth", wm."Height"
+         FROM "WorkMeasurement" wm
+         INNER JOIN "WorkAbstract" wa
+           ON wa."WorkAbstractId" = wm."WorkAbstractId"
+         WHERE wa."WorkId" = $1
+         ORDER BY wm."WorkAbstractId" ASC,
+                  COALESCE(wm."Sequence", 999999) ASC,
+                  wm."MeasurementId" ASC`,
+        [workId],
+      );
+      for (const line of measurementRows.rows) {
+        const key = Number(line.WorkAbstractId);
+        if (!linesByAbstract.has(key)) linesByAbstract.set(key, []);
+        linesByAbstract.get(key).push(line);
+      }
+    }
+    writeMeasurementSheet(measureSheet, sheet, measurementSections, {
+      withMeasurements,
+      linesByAbstract,
+    });
     rupeeSpellSheet(workbook);
 
-    const workId = Number(projectId);
     const orgResult = await pool.query(
       `SELECT o."OrgCode"
        FROM "MasterWork" w
@@ -13729,8 +13810,11 @@ app.post("/api/signup/individual", async (req, res) => {
       message: "Residential Address must be at most 100 characters.",
     });
   }
-  if (!userContact || !String(userContact).trim()) {
-    return res.status(400).json({ message: "Mobile Contact is required." });
+  const mobileContact = String(userContact ?? "").trim();
+  if (!/^[6-9]\d{9}$/.test(mobileContact)) {
+    return res.status(400).json({
+      message: "Please enter a valid 10-digit mobile number.",
+    });
   }
   if (!userEmail || !String(userEmail).trim()) {
     return res.status(400).json({ message: "Email is required." });

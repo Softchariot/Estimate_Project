@@ -22,6 +22,7 @@ import WorkMeasurementGroupsPanel from "../components/WorkMeasurementGroupsPanel
 import GenerateReportModal from "../components/GenerateReportModal";
 import ImportCivilEstimateModal from "../components/ImportCivilEstimateModal";
 import UserProfileModal from "../components/UserProfileModal";
+import LogicFunctionalityModal from "../components/LogicFunctionalityModal";
 
 const SESSION_KEY = "werms_user";
 
@@ -390,6 +391,25 @@ function isMaterialCategoryOptional(user, regionId) {
 }
 
 /** Estimation item search: category and sub category are optional for regions 3 and 4. */
+function compareItemListText(a, b, key, direction) {
+  const textA = String(
+    (key === "number" ? a?.ItemNumber : a?.ItemCode) || "",
+  ).trim();
+  const textB = String(
+    (key === "number" ? b?.ItemNumber : b?.ItemCode) || "",
+  ).trim();
+  if (!textA && !textB) return Number(a?.ItemId) - Number(b?.ItemId);
+  if (!textA) return 1;
+  if (!textB) return -1;
+  const byText = textA.localeCompare(textB, undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+  const directed = direction === "desc" ? -byText : byText;
+  if (directed !== 0) return directed;
+  return Number(a?.ItemId) - Number(b?.ItemId);
+}
+
 function isEstimationCategoryOptional(regionId) {
   const region = Number(regionId);
   return (
@@ -878,7 +898,7 @@ function RequiredLabel({ children }) {
   );
 }
 
-function Card({ eyebrow, title, subtitle, children, style }) {
+function Card({ eyebrow, title, subtitle, titleAction, children, style }) {
   return (
     <section
       style={{
@@ -906,9 +926,19 @@ function Card({ eyebrow, title, subtitle, children, style }) {
         </div>
       )}
       {title && (
-        <h2 style={{ margin: 0, fontSize: 20, color: theme.colors.ink }}>
-          {title}
-        </h2>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+          }}
+        >
+          <h2 style={{ margin: 0, fontSize: 20, color: theme.colors.ink }}>
+            {title}
+          </h2>
+          {titleAction || null}
+        </div>
       )}
       {subtitle && (
         <p
@@ -4895,16 +4925,32 @@ export default function HomePage() {
     useState("");
   const [itemMasterDescriptionSearch, setItemMasterDescriptionSearch] =
     useState("");
+  const [itemMasterListSort, setItemMasterListSort] = useState("code");
+  const [itemMasterListSortDir, setItemMasterListSortDir] = useState("asc");
   const itemMasterDescriptionQuery = itemMasterDescriptionSearch
     .trim()
     .toLowerCase();
-  const visibleItemMasterList = itemMasterDescriptionQuery
-    ? itemMasterList.filter((row) =>
-        String(row.ItemDescription || "")
-          .toLowerCase()
-          .includes(itemMasterDescriptionQuery),
-      )
-    : itemMasterList;
+  const visibleItemMasterList = (
+    itemMasterDescriptionQuery
+      ? itemMasterList.filter((row) =>
+          String(row.ItemDescription || "")
+            .toLowerCase()
+            .includes(itemMasterDescriptionQuery),
+        )
+      : itemMasterList
+  )
+    .slice()
+    .sort((a, b) =>
+      compareItemListText(a, b, itemMasterListSort, itemMasterListSortDir),
+    );
+  const sortItemMasterListBy = (key) => {
+    if (itemMasterListSort === key) {
+      setItemMasterListSortDir((dir) => (dir === "asc" ? "desc" : "asc"));
+      return;
+    }
+    setItemMasterListSort(key);
+    setItemMasterListSortDir("asc");
+  };
   const [itemMasterListYears, setItemMasterListYears] = useState([]);
   const [itemMasterListCategories, setItemMasterListCategories] = useState([]);
   const [itemMasterListSubCategories, setItemMasterListSubCategories] =
@@ -5072,6 +5118,9 @@ export default function HomePage() {
   const [reorderingMeasurementGroups, setReorderingMeasurementGroups] =
     useState(false);
   const [generateReportModalOpen, setGenerateReportModalOpen] = useState(false);
+  const [exportExcelChoiceOpen, setExportExcelChoiceOpen] = useState(false);
+  const [logicDocProcess, setLogicDocProcess] = useState("");
+  const [logicDocMenu, setLogicDocMenu] = useState(null);
   const [generateReportType, setGenerateReportType] = useState("abstract");
   const [importCivilEstimateOpen, setImportCivilEstimateOpen] = useState(false);
   const [civilEstimateWorks, setCivilEstimateWorks] = useState([]);
@@ -8274,8 +8323,9 @@ export default function HomePage() {
     }
   };
 
-  const handleExportEstimateExcel = async () => {
+  const handleExportEstimateExcel = async (withMeasurements = false) => {
     clearEstimationOutputs();
+    setExportExcelChoiceOpen(false);
     if (!selectedProjectId) {
       alert("Please select a Work first.");
       return;
@@ -8283,7 +8333,10 @@ export default function HomePage() {
 
     try {
       const res = await axios.get(`${API_BASE}/api/export-estimate-excel`, {
-        params: { projectId: selectedProjectId },
+        params: {
+          projectId: selectedProjectId,
+          withMeasurements: withMeasurements ? 1 : 0,
+        },
         responseType: "blob",
       });
 
@@ -13745,23 +13798,7 @@ export default function HomePage() {
                       step="any"
                       value={itemMasterForm.CompletedRate}
                       onChange={onItemMasterChange}
-                      readOnly={Boolean(editingItemMasterId)}
-                      disabled={Boolean(editingItemMasterId)}
-                      title={
-                        editingItemMasterId
-                          ? "Completed Rate is set from Rate Analysis."
-                          : undefined
-                      }
-                      style={{
-                        ...inputStyle,
-                        ...(editingItemMasterId
-                          ? {
-                              background: "#EEF1F4",
-                              color: theme.colors.inkSoft,
-                              cursor: "not-allowed",
-                            }
-                          : null),
-                      }}
+                      style={inputStyle}
                     />
                   </Field>
                   <Field label="Labour Rate">
@@ -14031,8 +14068,54 @@ export default function HomePage() {
                 <table className="wrms-table">
                   <thead>
                     <tr>
-                      <th>Item Code</th>
-                      <th>Item Number</th>
+                      <th>
+                        <button
+                          type="button"
+                          onClick={() => sortItemMasterListBy("code")}
+                          title="Sort by Item Code"
+                          style={{
+                            background: "transparent",
+                            border: 0,
+                            padding: 0,
+                            color: "inherit",
+                            font: "inherit",
+                            letterSpacing: "inherit",
+                            textTransform: "inherit",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Item Code
+                          {itemMasterListSort === "code"
+                            ? itemMasterListSortDir === "asc"
+                              ? " ↑"
+                              : " ↓"
+                            : ""}
+                        </button>
+                      </th>
+                      <th>
+                        <button
+                          type="button"
+                          onClick={() => sortItemMasterListBy("number")}
+                          title="Sort by Item Number"
+                          style={{
+                            background: "transparent",
+                            border: 0,
+                            padding: 0,
+                            color: "inherit",
+                            font: "inherit",
+                            letterSpacing: "inherit",
+                            textTransform: "inherit",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Item Number
+                          {itemMasterListSort === "number"
+                            ? itemMasterListSortDir === "asc"
+                              ? " ↑"
+                              : " ↓"
+                            : ""}
+                        </button>
+                      </th>
                       <th>Description</th>
                       <th>Unit</th>
                       <th>Completed Rate</th>
@@ -14964,6 +15047,30 @@ export default function HomePage() {
             <Card
               eyebrow="Reports · User Track"
               title="User Track Record"
+              titleAction={
+                isSuperAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLogicDocMenu(null);
+                      setLogicDocProcess("USER_TRACK");
+                    }}
+                    style={{
+                      flexShrink: 0,
+                      fontSize: 13,
+                      fontWeight: 600,
+                      padding: "8px 12px",
+                      borderRadius: 8,
+                      border: `1px solid ${theme.colors.navy}`,
+                      background: "#fff",
+                      color: theme.colors.navy,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Logic–Functionality
+                  </button>
+                ) : null
+              }
               subtitle="Select an organization, optionally a user, and view session log history in India Standard Time."
             >
               <div
@@ -16174,6 +16281,37 @@ export default function HomePage() {
               <Card
                 eyebrow="Master · SSR Item"
                 title="Create Estimate Here"
+                titleAction={
+                  isSuperAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogicDocMenu([
+                          { process: "GENERATE_ESTIMATE", label: "Generate Estimate" },
+                          { process: "DELETE_WORK", label: "Delete Works" },
+                          { process: "COPY_ABSTRACT", label: "Copy Abstract" },
+                          { process: "IMPORT", label: "Import" },
+                          { process: "IMPORT_ESTIMATE", label: "Import Estimate" },
+                          { process: "EXPORT_EXCEL", label: "Export To Excel" },
+                        ]);
+                        setLogicDocProcess("");
+                      }}
+                      style={{
+                        flexShrink: 0,
+                        fontSize: 13,
+                        fontWeight: 600,
+                        padding: "8px 12px",
+                        borderRadius: 8,
+                        border: `1px solid ${theme.colors.navy}`,
+                        background: "#fff",
+                        color: theme.colors.navy,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Logic–Functionality
+                    </button>
+                  ) : null
+                }
                 subtitle="Interface to Select Items of your choice from SSR / NON SSR and Enter / Import Measurements..."
               >
                 <FormShell onSubmit={loadItems}>
@@ -16697,7 +16835,15 @@ export default function HomePage() {
                         >
                           Generate Abstract Report
                         </MenuItem>
-                        <MenuItem onClick={() => handleExportEstimateExcel()}>
+                        <MenuItem
+                          onClick={() => {
+                            if (!selectedProjectId) {
+                              alert("Please select a Work first.");
+                              return;
+                            }
+                            setExportExcelChoiceOpen(true);
+                          }}
+                        >
                           Export To Excel
                         </MenuItem>
                         <MenuItem onClick={() => handleGenerateRecapReport()}>
@@ -19080,6 +19226,49 @@ export default function HomePage() {
           )}
         </main>
       </div>
+      {isSuperAdmin && (
+        <LogicFunctionalityModal
+          open={Boolean(logicDocMenu) || Boolean(logicDocProcess)}
+          onClose={() => {
+            setLogicDocMenu(null);
+            setLogicDocProcess("");
+          }}
+          menu={logicDocMenu}
+          onSelect={setLogicDocProcess}
+          processCode={logicDocProcess}
+          apiBase={API_BASE}
+          userId={currentUser?.UserId}
+        />
+      )}
+      <Modal
+        open={exportExcelChoiceOpen}
+        onClose={() => setExportExcelChoiceOpen(false)}
+      >
+        <ModalDialog sx={{ width: 420, maxWidth: "94vw" }}>
+          <Typography level="title-md">Export To Excel</Typography>
+          <Typography level="body-sm" sx={{ mt: 0.5 }}>
+            Choose how the Measurements sheet should be filled.
+          </Typography>
+          <Box sx={{ mt: 2, display: "grid", gap: 1 }}>
+            <Button
+              type="button"
+              variant="outlined"
+              onClick={() => handleExportEstimateExcel(false)}
+              sx={{ textTransform: "none", justifyContent: "flex-start" }}
+            >
+              1. Export Without Measurements
+            </Button>
+            <Button
+              type="button"
+              variant="solid"
+              onClick={() => handleExportEstimateExcel(true)}
+              sx={{ textTransform: "none", justifyContent: "flex-start" }}
+            >
+              2. Export With Measurements
+            </Button>
+          </Box>
+        </ModalDialog>
+      </Modal>
       <GenerateReportModal
         open={generateReportModalOpen}
         onClose={() => setGenerateReportModalOpen(false)}
