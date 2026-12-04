@@ -94,6 +94,19 @@ function getUserAddressError(value) {
   return "";
 }
 
+const MOBILE_CONTACT_ERROR = "Please enter a valid 10-digit mobile number.";
+
+function digitsOnlyMobile(value) {
+  return String(value ?? "")
+    .trim()
+    .replace(/\D/g, "")
+    .slice(0, 10);
+}
+
+function isValidMobileContact(value) {
+  return /^[6-9]\d{9}$/.test(String(value ?? "").trim());
+}
+
 export default function SignupPage() {
   const router = useRouter();
   const [step, setStep] = useState("choose"); // choose | individual | organization | done
@@ -206,13 +219,23 @@ export default function SignupPage() {
       setError(userAddressFormatError);
       return;
     }
+    const userContact = String(individual.userContact).trim();
+    if (!isValidMobileContact(userContact)) {
+      alert(MOBILE_CONTACT_ERROR);
+      setError(MOBILE_CONTACT_ERROR);
+      return;
+    }
     setLoading(true);
     setError("");
     try {
       const res = await fetch(`${API_BASE}/api/signup/individual`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...individual, acceptedTerms: true }),
+        body: JSON.stringify({
+          ...individual,
+          userContact,
+          acceptedTerms: true,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || "Signup failed.");
@@ -512,11 +535,16 @@ export default function SignupPage() {
             Mobile Contact {requiredStar}
             <input
               style={inputStyle}
+              inputMode="numeric"
+              autoComplete="tel"
+              maxLength={10}
               value={individual.userContact}
               onChange={(e) =>
-                setIndividual((p) => ({ ...p, userContact: e.target.value }))
+                setIndividual((p) => ({
+                  ...p,
+                  userContact: digitsOnlyMobile(e.target.value),
+                }))
               }
-              required
             />
           </label>
           <label style={labelStyle}>
