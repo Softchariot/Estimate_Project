@@ -15052,8 +15052,12 @@ export default function HomePage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setLogicDocMenu(null);
-                      setLogicDocProcess("USER_TRACK");
+                      setLogicDocMenu([
+                        { process: "ARCHITECTURE", label: "Architecture" },
+                        { process: "USER_TRACK", label: "Logic Document" },
+                        { process: "COMMIT_PUSH", label: "Commit & Push" },
+                      ]);
+                      setLogicDocProcess("");
                     }}
                     style={{
                       flexShrink: 0,

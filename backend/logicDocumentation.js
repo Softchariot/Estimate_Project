@@ -33,6 +33,14 @@ const LOGIC_DOCUMENTS = {
     file: "UserTrackRecord.md",
     title: "User Track Record",
   },
+  ARCHITECTURE: {
+    file: "Architecture.md",
+    title: "Architecture",
+  },
+  COMMIT_PUSH: {
+    file: "CommitAndPush.md",
+    title: "Commit & Push",
+  },
 };
 
 function resolveLogicDocument(processCode) {
