@@ -153,18 +153,7 @@ const superAdminMenu = [
 ];
 
 const allUsersMenu = [
-  {
-    id: "item-master",
-    label: "NON SSR Items",
-    status: "active",
-    icon: "📑",
-  },
-  {
-    id: "non-dsr-material",
-    label: "NON DSR Material",
-    status: "active",
-    icon: "🧱",
-  },
+  { id: "items", label: "Estimation", status: "active", icon: "📋" },
   {
     id: "master-projects",
     label: "Project Master",
@@ -179,7 +168,18 @@ const allUsersMenu = [
     status: "active",
     icon: "📐",
   },
-  { id: "items", label: "Estimation", status: "active", icon: "📋" },
+  {
+    id: "item-master",
+    label: "NON SSR Items",
+    status: "active",
+    icon: "📑",
+  },
+  {
+    id: "non-dsr-material",
+    label: "NON DSR Material",
+    status: "active",
+    icon: "🧱",
+  },
 ];
 
 const initialProjectForm = {
@@ -10950,6 +10950,24 @@ export default function HomePage() {
     ),
   );
   const canManageMeasurementGroups = canAccessMeasurementGroups(currentUser);
+  const visibleSuperAdminMenu = isSuperAdmin
+    ? superAdminMenu.filter((item) => item.id !== "extra-item-ra")
+    : [];
+  const extraItemMenuItem = superAdminMenu.find(
+    (item) => item.id === "extra-item-ra",
+  );
+  const visibleSharedMenu = [
+    ...allUsersMenu.filter((item) => {
+      if (item.id === "item-master" || item.id === "non-dsr-material") {
+        return canManageItemMaster;
+      }
+      if (item.id === "measurement-groups") {
+        return canManageMeasurementGroups;
+      }
+      return true;
+    }),
+    ...(canManageExtraItemRa && extraItemMenuItem ? [extraItemMenuItem] : []),
+  ];
   const itemMasterAllowedRegionId = getItemMasterAllowedRegionId(currentUser);
   const itemMasterRegionOptions = isSuperAdmin
     ? regions
@@ -11318,34 +11336,21 @@ export default function HomePage() {
               minHeight: 0,
             }}
           >
-            <div
-              style={{
-                fontSize: 10.5,
-                fontWeight: 700,
-                letterSpacing: "0.1em",
-                textTransform: "uppercase",
-                color: "#8FA9C7",
-                padding: "2px 4px 6px",
-              }}
-            >
-              SuperAdmin
-            </div>
-            {superAdminMenu.map((item) =>
-              renderMenuItem(item, {
-                forceDisabled:
-                  item.id === "materials"
-                    ? !canManageMaterials
-                    : item.id === "extra-item-ra"
-                      ? !canManageExtraItemRa
-                      : !isSuperAdmin,
-                disabledTitle:
-                  item.id === "materials"
-                    ? "Available only for SuperAdmin"
-                    : item.id === "extra-item-ra"
-                      ? "Available for OrgAdmin and user category 3"
-                      : "Available only for SuperAdmin",
-              }),
+            {visibleSuperAdminMenu.length > 0 && (
+              <div
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  letterSpacing: "0.1em",
+                  textTransform: "uppercase",
+                  color: "#8FA9C7",
+                  padding: "2px 4px 6px",
+                }}
+              >
+                SuperAdmin
+              </div>
             )}
+            {visibleSuperAdminMenu.map((item) => renderMenuItem(item))}
 
             <div
               style={{
@@ -11354,29 +11359,17 @@ export default function HomePage() {
                 letterSpacing: "0.1em",
                 textTransform: "uppercase",
                 color: "#8FA9C7",
-                padding: "14px 4px 6px",
-                marginTop: 6,
-                borderTop: `1px solid ${theme.colors.navyLine}`,
+                padding: visibleSuperAdminMenu.length > 0 ? "14px 4px 6px" : "2px 4px 6px",
+                marginTop: visibleSuperAdminMenu.length > 0 ? 6 : 0,
+                borderTop:
+                  visibleSuperAdminMenu.length > 0
+                    ? `1px solid ${theme.colors.navyLine}`
+                    : "none",
               }}
             >
               All Users
             </div>
-            {allUsersMenu.map((item) =>
-              renderMenuItem(item, {
-                forceDisabled:
-                  item.id === "item-master" || item.id === "non-dsr-material"
-                    ? !canManageItemMaster
-                    : item.id === "measurement-groups"
-                      ? !canManageMeasurementGroups
-                      : false,
-                disabledTitle:
-                  item.id === "measurement-groups"
-                    ? "Available for SuperAdmin, OrgAdmin of organizations other than 3, and all users of organization 3"
-                    : item.id === "non-dsr-material"
-                      ? "Available for SuperAdmin, OrgAdmin, and Individual Users"
-                      : "Available only for SuperAdmin",
-              }),
-            )}
+            {visibleSharedMenu.map((item) => renderMenuItem(item))}
           </div>
 
           {currentUser && (
