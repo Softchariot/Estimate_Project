@@ -41,6 +41,10 @@ const LOGIC_DOCUMENTS = {
     file: "CommitAndPush.md",
     title: "Commit & Push",
   },
+  PROCEDURE: {
+    file: "Procedure.md",
+    title: "Procedure",
+  },
 };
 
 function resolveLogicDocument(processCode) {

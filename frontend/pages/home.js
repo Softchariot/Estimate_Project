@@ -447,6 +447,7 @@ const initialRegionForm = {
   DOrder: "",
   DOrder1: "",
   Remarks: "",
+  MarkForDeletion: false,
 };
 
 const initialCategoryForm = {
@@ -4894,11 +4895,14 @@ export default function HomePage() {
   const [savingCategory, setSavingCategory] = useState(false);
   const [editingRegionId, setEditingRegionId] = useState(null);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const [categoryListRegionId, setCategoryListRegionId] = useState("");
   const [subCategoryForm, setSubCategoryForm] = useState(initialSubCategoryForm);
   const [subCategoryList, setSubCategoryList] = useState([]);
   const [loadingSubCategories, setLoadingSubCategories] = useState(false);
   const [savingSubCategory, setSavingSubCategory] = useState(false);
   const [editingSubCategoryId, setEditingSubCategoryId] = useState(null);
+  const [subCategoryListRegionId, setSubCategoryListRegionId] = useState("");
+  const [subCategoryListCategoryId, setSubCategoryListCategoryId] = useState("");
   const [unitForm, setUnitForm] = useState(initialUnitForm);
   const [unitList, setUnitList] = useState([]);
   const [loadingUnits, setLoadingUnits] = useState(false);
@@ -5119,6 +5123,7 @@ export default function HomePage() {
     useState(false);
   const [generateReportModalOpen, setGenerateReportModalOpen] = useState(false);
   const [exportExcelChoiceOpen, setExportExcelChoiceOpen] = useState(false);
+  const [procedureOpen, setProcedureOpen] = useState(false);
   const [logicDocProcess, setLogicDocProcess] = useState("");
   const [logicDocMenu, setLogicDocMenu] = useState(null);
   const [generateReportType, setGenerateReportType] = useState("abstract");
@@ -9744,8 +9749,11 @@ export default function HomePage() {
   };
 
   const onRegionChange = (e) => {
-    const { name, value } = e.target;
-    setRegionForm((prev) => ({ ...prev, [name]: value }));
+    const { name, value, type, checked } = e.target;
+    setRegionForm((prev) => ({
+      ...prev,
+      [name]: type === "checkbox" ? checked : value,
+    }));
   };
 
   const onCategoryChange = (e) => {
@@ -10769,6 +10777,7 @@ export default function HomePage() {
       DOrder: row.DOrder ?? "",
       DOrder1: row.DOrder1 ?? "",
       Remarks: row.Remarks || "",
+      MarkForDeletion: Boolean(row.MarkForDeletion),
     });
   };
 
@@ -10969,12 +10978,13 @@ export default function HomePage() {
     ...(canManageExtraItemRa && extraItemMenuItem ? [extraItemMenuItem] : []),
   ];
   const itemMasterAllowedRegionId = getItemMasterAllowedRegionId(currentUser);
+  const activeRegions = regions.filter((r) => !r.MarkForDeletion);
   const itemMasterRegionOptions = isSuperAdmin
-    ? regions
-    : regions.filter(
+    ? activeRegions
+    : activeRegions.filter(
         (r) => Number(r.SSRRegionId) === Number(itemMasterAllowedRegionId),
       );
-  const ssrItemRegionOptions = regions.filter(
+  const ssrItemRegionOptions = activeRegions.filter(
     (r) =>
       Number(r.SSRRegionId) !== ITEM_MASTER_ORG_ADMIN_REGION_ID &&
       Number(r.SSRRegionId) !== ITEM_MASTER_INDV_USER_REGION_ID,
@@ -10989,6 +10999,24 @@ export default function HomePage() {
     : isIndvUser
       ? "Individual Users can only add data for NON SSR materials"
       : "";
+  const listedCategories = categoryListRegionId
+    ? categories.filter(
+        (c) => String(c.SSRRegionId) === String(categoryListRegionId),
+      )
+    : [];
+  const subCategoryListCategoryOptions = subCategoryListRegionId
+    ? categories.filter(
+        (c) => String(c.SSRRegionId) === String(subCategoryListRegionId),
+      )
+    : [];
+  const listedSubCategories =
+    subCategoryListRegionId && subCategoryListCategoryId
+      ? subCategoryList.filter(
+          (row) =>
+            String(row.SSRRegionId) === String(subCategoryListRegionId) &&
+            String(row.SSRCategoryId) === String(subCategoryListCategoryId),
+        )
+      : [];
   const activeMasterMeta = mastersMenu.find((m) => m.id === activeMaster);
   const isErrorMessage = /failed/i.test(message);
   const sessionOrgId = currentUser?.OrganizationId
@@ -12391,6 +12419,25 @@ export default function HomePage() {
                       style={inputStyle}
                     />
                   </Field>
+                  <Field label="Mark for deletion">
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        fontWeight: 500,
+                        minHeight: 42,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        name="MarkForDeletion"
+                        checked={regionForm.MarkForDeletion}
+                        onChange={onRegionChange}
+                      />
+                      Yes
+                    </label>
+                  </Field>
                 </div>
                 <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
                   <PrimaryButton disabled={savingRegion}>
@@ -12424,12 +12471,13 @@ export default function HomePage() {
                       <th>DOrder</th>
                       <th>DOrder1</th>
                       <th>Remarks</th>
+                      <th>MarkForDeletion</th>
                       <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
                     {loadingRegions ? (
-                      <EmptyRow colSpan={7}>Loading…</EmptyRow>
+                      <EmptyRow colSpan={8}>Loading…</EmptyRow>
                     ) : regions.length ? (
                       regions.map((r) => (
                         <tr key={r.SSRRegionId}>
@@ -12451,6 +12499,11 @@ export default function HomePage() {
                           </td>
                           <td>{r.Remarks ?? ""}</td>
                           <td>
+                            <Badge tone={r.MarkForDeletion ? "red" : "green"}>
+                              {r.MarkForDeletion ? "Yes" : "No"}
+                            </Badge>
+                          </td>
+                          <td>
                             <GhostIconButton
                               tone={theme.colors.accent}
                               onClick={() => startRegionEdit(r)}
@@ -12461,7 +12514,7 @@ export default function HomePage() {
                         </tr>
                       ))
                     ) : (
-                      <EmptyRow colSpan={7}>
+                      <EmptyRow colSpan={8}>
                         No region rows yet — add one above.
                       </EmptyRow>
                     )}
@@ -12499,7 +12552,7 @@ export default function HomePage() {
                       style={inputStyle}
                     >
                       <option value="">Select SSR Region</option>
-                      {regions.map((r) => (
+                      {activeRegions.map((r) => (
                         <option key={r.SSRRegionId} value={r.SSRRegionId}>
                           {r.SSRRegionShortName || r.SSRRegionName}
                         </option>
@@ -12565,6 +12618,23 @@ export default function HomePage() {
                 </div>
               </FormShell>
 
+              <div style={{ maxWidth: 360, marginBottom: 14 }}>
+                <Field label="Select SSR Region">
+                  <select
+                    value={categoryListRegionId}
+                    onChange={(e) => setCategoryListRegionId(e.target.value)}
+                    style={inputStyle}
+                  >
+                    <option value="">Select SSR Region</option>
+                    {activeRegions.map((r) => (
+                      <option key={r.SSRRegionId} value={r.SSRRegionId}>
+                        {r.SSRRegionShortName || r.SSRRegionName}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+
               <div
                 style={{
                   overflowX: "auto",
@@ -12588,8 +12658,12 @@ export default function HomePage() {
                   <tbody>
                     {loadingCategories ? (
                       <EmptyRow colSpan={8}>Loading…</EmptyRow>
-                    ) : categories.length ? (
-                      categories.map((c) => (
+                    ) : !categoryListRegionId ? (
+                      <EmptyRow colSpan={8}>
+                        Select SSR Region to list categories.
+                      </EmptyRow>
+                    ) : listedCategories.length ? (
+                      listedCategories.map((c) => (
                         <tr key={c.SSRCategoryId}>
                           <td
                             style={{
@@ -12627,7 +12701,7 @@ export default function HomePage() {
                       ))
                     ) : (
                       <EmptyRow colSpan={8}>
-                        No category rows yet — add one above.
+                        No categories for this SSR Region.
                       </EmptyRow>
                     )}
                   </tbody>
@@ -12664,7 +12738,7 @@ export default function HomePage() {
                       style={inputStyle}
                     >
                       <option value="">Select SSR Region</option>
-                      {regions.map((r) => (
+                      {activeRegions.map((r) => (
                         <option key={r.SSRRegionId} value={r.SSRRegionId}>
                           {r.SSRRegionShortName || r.SSRRegionName}
                         </option>
@@ -12768,6 +12842,53 @@ export default function HomePage() {
 
               <div
                 style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 14,
+                  maxWidth: 740,
+                  marginBottom: 14,
+                }}
+              >
+                <Field label="SSR Region">
+                  <select
+                    value={subCategoryListRegionId}
+                    onChange={(e) => {
+                      setSubCategoryListRegionId(e.target.value);
+                      setSubCategoryListCategoryId("");
+                    }}
+                    style={inputStyle}
+                  >
+                    <option value="">Select SSR Region</option>
+                    {activeRegions.map((r) => (
+                      <option key={r.SSRRegionId} value={r.SSRRegionId}>
+                        {r.SSRRegionShortName || r.SSRRegionName}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="SSR Category">
+                  <select
+                    value={subCategoryListCategoryId}
+                    onChange={(e) => setSubCategoryListCategoryId(e.target.value)}
+                    disabled={!subCategoryListRegionId}
+                    style={inputStyle}
+                  >
+                    <option value="">
+                      {subCategoryListRegionId
+                        ? "Select SSR Category"
+                        : "Select SSR Region first"}
+                    </option>
+                    {subCategoryListCategoryOptions.map((c) => (
+                      <option key={c.SSRCategoryId} value={c.SSRCategoryId}>
+                        {c.SSRCategoryShortName || c.SSRCategoryName}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+
+              <div
+                style={{
                   overflowX: "auto",
                   border: `1px solid ${theme.colors.line}`,
                   borderRadius: 10,
@@ -12790,8 +12911,16 @@ export default function HomePage() {
                   <tbody>
                     {loadingSubCategories ? (
                       <EmptyRow colSpan={9}>Loading…</EmptyRow>
-                    ) : subCategoryList.length ? (
-                      subCategoryList.map((row) => (
+                    ) : !subCategoryListRegionId ? (
+                      <EmptyRow colSpan={9}>
+                        Select SSR Region to list subcategories.
+                      </EmptyRow>
+                    ) : !subCategoryListCategoryId ? (
+                      <EmptyRow colSpan={9}>
+                        Select SSR Category to list subcategories.
+                      </EmptyRow>
+                    ) : listedSubCategories.length ? (
+                      listedSubCategories.map((row) => (
                         <tr key={row.SSRSubCategoryId}>
                           <td
                             style={{
@@ -12840,7 +12969,7 @@ export default function HomePage() {
                       ))
                     ) : (
                       <EmptyRow colSpan={9}>
-                        No subcategory rows yet — add one above.
+                        No subcategories for this SSR Category.
                       </EmptyRow>
                     )}
                   </tbody>
@@ -13875,7 +14004,7 @@ export default function HomePage() {
                     {isSuperAdmin && (
                       <option value="">Select SSR Region</option>
                     )}
-                    {(isSuperAdmin ? regions : itemMasterRegionOptions).map(
+                    {(isSuperAdmin ? activeRegions : itemMasterRegionOptions).map(
                       (r) => (
                         <option key={r.SSRRegionId} value={r.SSRRegionId}>
                           {r.SSRRegionShortName || r.SSRRegionName}
@@ -14590,7 +14719,7 @@ export default function HomePage() {
                     {isSuperAdmin && (
                       <option value="">Select SSR Region</option>
                     )}
-                    {(isSuperAdmin ? regions : itemMasterRegionOptions).map(
+                    {(isSuperAdmin ? activeRegions : itemMasterRegionOptions).map(
                       (r) => (
                         <option key={r.SSRRegionId} value={r.SSRRegionId}>
                           {r.SSRRegionShortName || r.SSRRegionName}
@@ -14930,7 +15059,7 @@ export default function HomePage() {
                     style={inputStyle}
                   >
                     <option value="">Select SSR Region</option>
-                    {regions.map((r) => (
+                    {activeRegions.map((r) => (
                       <option key={r.SSRRegionId} value={r.SSRRegionId}>
                         {r.SSRRegionShortName || r.SSRRegionName}
                       </option>
@@ -16279,22 +16408,11 @@ export default function HomePage() {
                 eyebrow="Master · SSR Item"
                 title="Create Estimate Here"
                 titleAction={
-                  isSuperAdmin ? (
+                  <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
                     <button
                       type="button"
-                      onClick={() => {
-                        setLogicDocMenu([
-                          { process: "GENERATE_ESTIMATE", label: "Generate Estimate" },
-                          { process: "DELETE_WORK", label: "Delete Works" },
-                          { process: "COPY_ABSTRACT", label: "Copy Abstract" },
-                          { process: "IMPORT", label: "Import" },
-                          { process: "IMPORT_ESTIMATE", label: "Import Estimate" },
-                          { process: "EXPORT_EXCEL", label: "Export To Excel" },
-                        ]);
-                        setLogicDocProcess("");
-                      }}
+                      onClick={() => setProcedureOpen(true)}
                       style={{
-                        flexShrink: 0,
                         fontSize: 13,
                         fontWeight: 600,
                         padding: "8px 12px",
@@ -16305,9 +16423,37 @@ export default function HomePage() {
                         cursor: "pointer",
                       }}
                     >
-                      Logic–Functionality
+                      Procedure
                     </button>
-                  ) : null
+                    {isSuperAdmin ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLogicDocMenu([
+                            { process: "GENERATE_ESTIMATE", label: "Generate Estimate" },
+                            { process: "DELETE_WORK", label: "Delete Works" },
+                            { process: "COPY_ABSTRACT", label: "Copy Abstract" },
+                            { process: "IMPORT", label: "Import" },
+                            { process: "IMPORT_ESTIMATE", label: "Import Estimate" },
+                            { process: "EXPORT_EXCEL", label: "Export To Excel" },
+                          ]);
+                          setLogicDocProcess("");
+                        }}
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 600,
+                          padding: "8px 12px",
+                          borderRadius: 8,
+                          border: `1px solid ${theme.colors.navy}`,
+                          background: "#fff",
+                          color: theme.colors.navy,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Logic–Functionality
+                      </button>
+                    ) : null}
+                  </div>
                 }
                 subtitle="Interface to Select Items of your choice from SSR / NON SSR and Enter / Import Measurements..."
               >
@@ -19223,6 +19369,15 @@ export default function HomePage() {
           )}
         </main>
       </div>
+      <LogicFunctionalityModal
+        open={procedureOpen}
+        onClose={() => setProcedureOpen(false)}
+        processCode="PROCEDURE"
+        eyebrow="PROCEDURE"
+        requestPath="/api/procedure"
+        apiBase={API_BASE}
+        userId={currentUser?.UserId}
+      />
       {isSuperAdmin && (
         <LogicFunctionalityModal
           open={Boolean(logicDocMenu) || Boolean(logicDocProcess)}

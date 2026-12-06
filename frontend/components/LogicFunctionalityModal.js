@@ -11,6 +11,8 @@ export default function LogicFunctionalityModal({
   onSelect,
   apiBase,
   userId,
+  eyebrow = "LOGIC–FUNCTIONALITY",
+  requestPath = "/api/logic-documentation",
 }) {
   const [title, setTitle] = useState("");
   const [markdown, setMarkdown] = useState("");
@@ -26,8 +28,11 @@ export default function LogicFunctionalityModal({
       setMarkdown("");
       setTitle("");
       try {
-        const res = await axios.get(`${apiBase}/api/logic-documentation`, {
-          params: { process: processCode, userId },
+        const res = await axios.get(`${apiBase}${requestPath}`, {
+          params:
+            requestPath === "/api/logic-documentation"
+              ? { process: processCode, userId }
+              : undefined,
         });
         if (cancelled) return;
         setTitle(res.data?.title || "Logic–Functionality");
@@ -46,7 +51,7 @@ export default function LogicFunctionalityModal({
     return () => {
       cancelled = true;
     };
-  }, [open, processCode, apiBase, userId]);
+  }, [open, processCode, apiBase, userId, requestPath]);
 
   return (
     <Modal open={open} onClose={onClose}>
@@ -70,7 +75,7 @@ export default function LogicFunctionalityModal({
           }}
         >
           <Typography level="body-xs" sx={{ letterSpacing: "0.08em", fontWeight: 700 }}>
-            LOGIC–FUNCTIONALITY
+            {eyebrow}
           </Typography>
           <Typography level="title-lg" sx={{ mt: 0.25 }}>
             {processCode ? title || "Documentation" : "Select a process"}

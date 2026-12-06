@@ -654,7 +654,7 @@ app.get("/health", async (_req, res) => {
 app.get("/api/ssr-regions", async (_req, res) => {
   try {
     const result = await pool.query(
-      `SELECT "SSRRegionId", "SSRRegionName", "SSRRegionShortName", "DOrder", "DOrder1", "Remarks"
+      `SELECT "SSRRegionId", "SSRRegionName", "SSRRegionShortName", "DOrder", "DOrder1", "Remarks", "MarkForDeletion"
        FROM "MasterSSRRegion"
        ORDER BY "DOrder" ASC NULLS LAST, "SSRRegionName" ASC`,
     );
@@ -703,6 +703,7 @@ app.get("/api/estimation-regions", async (req, res) => {
       `SELECT "SSRRegionId", "SSRRegionName", "SSRRegionShortName", "DOrder", "DOrder1", "Remarks"
        FROM "MasterSSRRegion"
        WHERE "SSRRegionId" NOT IN ($1, $2)
+         AND COALESCE("MarkForDeletion", false) = false
        ORDER BY "DOrder" ASC NULLS LAST, "SSRRegionName" ASC`,
       [REGION_ORG_NON_SSR, REGION_USER_NON_SSR],
     );
@@ -744,6 +745,7 @@ app.get("/api/estimation-regions", async (req, res) => {
         `SELECT "SSRRegionId", "SSRRegionName", "SSRRegionShortName", "DOrder", "DOrder1", "Remarks"
          FROM "MasterSSRRegion"
          WHERE "SSRRegionId" = ANY($1::int[])
+           AND COALESCE("MarkForDeletion", false) = false
          ORDER BY "DOrder" ASC NULLS LAST, "SSRRegionName" ASC`,
         [includeRegionIds],
       );
@@ -793,13 +795,13 @@ app.get("/api/ra-component-regions", async (req, res) => {
     }
 
     const params = [];
-    let where = "";
+    let where = `WHERE COALESCE("MarkForDeletion", false) = false`;
     if (access.scope === "category3") {
       params.push(RA_COMPONENT_CATEGORY3_REGION_ID);
-      where = `WHERE "SSRRegionId" = $1`;
+      where += ` AND "SSRRegionId" = $1`;
     } else if (access.scope === "orgadmin") {
       params.push(RA_COMPONENT_ORG_ADMIN_REGION_ID);
-      where = `WHERE "SSRRegionId" = $1`;
+      where += ` AND "SSRRegionId" = $1`;
     }
 
     const result = await pool.query(
@@ -818,7 +820,7 @@ app.get("/api/ra-component-regions", async (req, res) => {
 });
 
 app.post("/api/ssr-regions", async (req, res) => {
-  const { SSRRegionName, SSRRegionShortName, DOrder, DOrder1, Remarks } =
+  const { SSRRegionName, SSRRegionShortName, DOrder, DOrder1, Remarks, MarkForDeletion } =
     req.body;
 
   if (!SSRRegionName || !SSRRegionShortName) {
@@ -830,15 +832,16 @@ app.post("/api/ssr-regions", async (req, res) => {
   try {
     const result = await pool.query(
       `INSERT INTO "MasterSSRRegion"
-       ("SSRRegionName", "SSRRegionShortName", "DOrder", "DOrder1", "Remarks")
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING "SSRRegionId", "SSRRegionName", "SSRRegionShortName", "DOrder", "DOrder1", "Remarks"`,
+       ("SSRRegionName", "SSRRegionShortName", "DOrder", "DOrder1", "Remarks", "MarkForDeletion")
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING "SSRRegionId", "SSRRegionName", "SSRRegionShortName", "DOrder", "DOrder1", "Remarks", "MarkForDeletion"`,
       [
         SSRRegionName.trim(),
         SSRRegionShortName.trim(),
         DOrder === "" || DOrder === null ? null : Number(DOrder),
         DOrder1 === "" || DOrder1 === null ? null : Number(DOrder1),
         Remarks ? Remarks.trim() : null,
+        Boolean(MarkForDeletion),
       ],
     );
 
@@ -1314,7 +1317,7 @@ app.get("/api/work-abstract-get", async (req, res) => {
 
 app.put("/api/ssr-regions/:id", async (req, res) => {
   const { id } = req.params;
-  const { SSRRegionName, SSRRegionShortName, DOrder, DOrder1, Remarks } =
+  const { SSRRegionName, SSRRegionShortName, DOrder, DOrder1, Remarks, MarkForDeletion } =
     req.body;
 
   if (!SSRRegionName || !SSRRegionShortName) {
@@ -1330,15 +1333,17 @@ app.put("/api/ssr-regions/:id", async (req, res) => {
            "SSRRegionShortName" = $2,
            "DOrder" = $3,
            "DOrder1" = $4,
-           "Remarks" = $5
-       WHERE "SSRRegionId" = $6
-       RETURNING "SSRRegionId", "SSRRegionName", "SSRRegionShortName", "DOrder", "DOrder1", "Remarks"`,
+           "Remarks" = $5,
+           "MarkForDeletion" = $6
+       WHERE "SSRRegionId" = $7
+       RETURNING "SSRRegionId", "SSRRegionName", "SSRRegionShortName", "DOrder", "DOrder1", "Remarks", "MarkForDeletion"`,
       [
         SSRRegionName.trim(),
         SSRRegionShortName.trim(),
         DOrder === "" || DOrder === null ? null : Number(DOrder),
         DOrder1 === "" || DOrder1 === null ? null : Number(DOrder1),
         Remarks ? Remarks.trim() : null,
+        Boolean(MarkForDeletion),
         Number(id),
       ],
     );
@@ -6967,6 +6972,23 @@ function rupeesInWordsFormula(totalCell) {
     `IF(${rest}=0,"",${three(rest)})))&" Only"`
   );
 }
+
+app.get("/api/procedure", async (_req, res) => {
+  try {
+    const doc = resolveLogicDocument("PROCEDURE");
+    if (!doc) {
+      return res.status(404).json({ message: "Procedure was not found." });
+    }
+    const markdown = await fs.promises.readFile(doc.absolutePath, "utf8");
+    return res.json({
+      process: doc.process,
+      title: doc.title,
+      markdown,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+});
 
 app.get("/api/logic-documentation", async (req, res) => {
   try {
