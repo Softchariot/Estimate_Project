@@ -180,6 +180,7 @@ const allUsersMenu = [
     status: "active",
     icon: "🧱",
   },
+  { id: "office-master", label: "Office Master", status: "active", icon: "🏢" },
 ];
 
 const initialProjectForm = {
@@ -304,6 +305,39 @@ function sortOrganizationsByDOrder(rows) {
     if (da !== db) return da - db;
     return Number(a.OrganizationId) - Number(b.OrganizationId);
   });
+}
+
+function blankRecapCharge() {
+  return {
+    key: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    recapId: "",
+    percentage: "",
+    applyOnWorkPortion: false,
+  };
+}
+
+function recapChargeLine(charge, rows, options) {
+  const percentage = Number(charge?.percentage);
+  const description = options.find(
+    (option) => String(option.RecapId) === String(charge?.recapId),
+  )?.Description;
+  if (!description || charge?.percentage === "" || !Number.isFinite(percentage)) {
+    return null;
+  }
+  const base = charge.applyOnWorkPortion
+    ? rows
+        .filter((row) => row.isWorkPortion)
+        .reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+    : rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  return {
+    recapId: Number(charge.recapId),
+    percentage,
+    applyOnWorkPortion: charge.applyOnWorkPortion === true,
+    label: `${description} @ ${percentage}% ${
+      charge.applyOnWorkPortion ? "on Work Portion" : "on all Sub Works"
+    }`,
+    amount: (base * percentage) / 100,
+  };
 }
 
 function formatRupees(value) {
@@ -4908,6 +4942,11 @@ export default function HomePage() {
   const [loadingUnits, setLoadingUnits] = useState(false);
   const [savingUnit, setSavingUnit] = useState(false);
   const [editingUnitId, setEditingUnitId] = useState(null);
+  const [officeDescription, setOfficeDescription] = useState("");
+  const [officeList, setOfficeList] = useState([]);
+  const [loadingOffices, setLoadingOffices] = useState(false);
+  const [savingOffice, setSavingOffice] = useState(false);
+  const [editingOfficeId, setEditingOfficeId] = useState(null);
   const [itemMasterForm, setItemMasterForm] = useState(initialItemMasterForm);
   const [itemMasterList, setItemMasterList] = useState([]);
   const [loadingItemMaster, setLoadingItemMaster] = useState(false);
@@ -5123,6 +5162,12 @@ export default function HomePage() {
     useState(false);
   const [generateReportModalOpen, setGenerateReportModalOpen] = useState(false);
   const [exportExcelChoiceOpen, setExportExcelChoiceOpen] = useState(false);
+  const [recapPrepOpen, setRecapPrepOpen] = useState(false);
+  const [recapPrepLoading, setRecapPrepLoading] = useState(false);
+  const [recapPrepSaving, setRecapPrepSaving] = useState(false);
+  const [recapPrepRows, setRecapPrepRows] = useState([]);
+  const [recapOptions, setRecapOptions] = useState([]);
+  const [recapCharges, setRecapCharges] = useState([]);
   const [procedureOpen, setProcedureOpen] = useState(false);
   const [logicDocProcess, setLogicDocProcess] = useState("");
   const [logicDocMenu, setLogicDocMenu] = useState(null);
@@ -5132,6 +5177,13 @@ export default function HomePage() {
   const [civilEstimateDb, setCivilEstimateDb] = useState(null);
   const [importEstimateNotice, setImportEstimateNotice] = useState(null);
   const [importEstimateProceeding, setImportEstimateProceeding] = useState(false);
+  const [stampOpen, setStampOpen] = useState(false);
+  const [stampDesignations, setStampDesignations] = useState([]);
+  const [stampOffices, setStampOffices] = useState([]);
+  const [stampDesignationId, setStampDesignationId] = useState("");
+  const [stampOfficeId, setStampOfficeId] = useState("");
+  const [stampSide, setStampSide] = useState("right");
+  const [stampSaving, setStampSaving] = useState(false);
   const [deleteWorkOpen, setDeleteWorkOpen] = useState(false);
   const [deleteWorkOrgId, setDeleteWorkOrgId] = useState("");
   const [deleteWorkList, setDeleteWorkList] = useState([]);
@@ -8399,18 +8451,80 @@ export default function HomePage() {
     }
   };
 
+  const closeRecapPreparation = () => {
+    if (recapPrepSaving) return;
+    setRecapPrepOpen(false);
+  };
+
   const handleGenerateRecapReport = async () => {
     clearEstimationOutputs();
     if (!selectedProjectId) {
       alert("Please select a Work first.");
       return;
     }
-
+    setRecapPrepLoading(true);
+    setRecapCharges([blankRecapCharge()]);
+    setRecapPrepRows([]);
+    setRecapOptions([]);
     try {
-      const res = await axios.get(`${API_BASE}/api/generate-recap-report`, {
+      const res = await axios.get(`${API_BASE}/api/recap-preparation`, {
         params: { projectId: selectedProjectId },
-        responseType: "blob", // ← required: tells axios to keep raw binary data, not try to parse as JSON/text
       });
+      const rows = Array.isArray(res.data?.subWorks) ? res.data.subWorks : [];
+      if (!rows.length) {
+        alert("No Sub Works found for the selected Work.");
+        return;
+      }
+      setRecapPrepRows(
+        rows.map((row) => ({
+          subWorkId: row.subWorkId,
+          label: row.label,
+          amount: Number(row.amount) || 0,
+          isWorkPortion: row.isWorkPortion === true,
+        })),
+      );
+      setRecapOptions(
+        Array.isArray(res.data?.recapOptions) ? res.data.recapOptions : [],
+      );
+      setRecapPrepOpen(true);
+    } catch (err) {
+      alert(
+        err.response?.data?.message ||
+          "The Sub Work list for the recapitulation could not be loaded.",
+      );
+    } finally {
+      setRecapPrepLoading(false);
+    }
+  };
+
+  const handleShowRecapReport = async () => {
+    if (!selectedProjectId) {
+      alert("Please select a Work first.");
+      return;
+    }
+    const chargeLines = recapCharges
+      .map((charge) => recapChargeLine(charge, recapPrepRows, recapOptions))
+      .filter(Boolean);
+    setRecapPrepSaving(true);
+    try {
+      const res = await axios.post(
+        `${API_BASE}/api/generate-recap-report`,
+        {
+          projectId: selectedProjectId,
+          subWorks: recapPrepRows.map((row) => ({
+            subWorkId: row.subWorkId,
+            amount: Number(row.amount) || 0,
+            isWorkPortion: row.isWorkPortion === true,
+          })),
+          charges: chargeLines.map((line) => ({
+            recapId: line.recapId,
+            percentage: line.percentage,
+            applyOnWorkPortion: line.applyOnWorkPortion,
+          })),
+          userId: currentUser?.UserId,
+        },
+        { responseType: "blob" },
+      );
 
       // Pull the filename the server sent, if present, otherwise fall back
       const disposition = res.headers["content-disposition"];
@@ -8431,6 +8545,7 @@ export default function HomePage() {
       link.remove();
 
       window.URL.revokeObjectURL(url);
+      setRecapPrepOpen(false);
     } catch (err) {
       console.error("Failed to generate recap report:", err);
       let message = "Failed to generate the recapitulation report. Please try again.";
@@ -8446,6 +8561,8 @@ export default function HomePage() {
         message = err.response.data.message;
       }
       alert(message);
+    } finally {
+      setRecapPrepSaving(false);
     }
   };
 
@@ -8460,7 +8577,7 @@ export default function HomePage() {
       const res = await axios.get(
         `${API_BASE}/api/generate-rate-analysis-report`,
         {
-          params: { workId: selectedProjectId },
+          params: { workId: selectedProjectId, userId: currentUser?.UserId },
           responseType: "blob",
         },
       );
@@ -8510,7 +8627,7 @@ export default function HomePage() {
       const res = await axios.get(
         `${API_BASE}/api/generate-lead-statement-report`,
         {
-          params: { workId: selectedProjectId },
+          params: { workId: selectedProjectId, userId: currentUser?.UserId },
           responseType: "blob",
         },
       );
@@ -8560,7 +8677,7 @@ export default function HomePage() {
       const res = await axios.get(
         `${API_BASE}/api/generate-material-consumption-report`,
         {
-          params: { workId: selectedProjectId },
+          params: { workId: selectedProjectId, userId: currentUser?.UserId },
           responseType: "blob",
         },
       );
@@ -8596,6 +8713,66 @@ export default function HomePage() {
         message = err.response.data.message;
       }
       alert(message);
+    }
+  };
+
+  const openCreateStamp = async () => {
+    if (Number(currentUser?.OrganizationId) !== INDIVIDUAL_ORGANIZATION_ID) return;
+    setStampOpen(true);
+    try {
+      const [optionsRes, savedRes] = await Promise.all([
+        axios.get(`${API_BASE}/api/report-stamp-options`, {
+          params: { userId: currentUser?.UserId },
+        }),
+        axios.get(`${API_BASE}/api/report-stamp`, {
+          params: { userId: currentUser?.UserId },
+        }),
+      ]);
+      const offices = optionsRes.data?.offices || [];
+      setStampDesignations(optionsRes.data?.designations || []);
+      setStampOffices(offices);
+      const saved = savedRes.data?.stamp;
+      setStampDesignationId(
+        saved?.DesignationId ? String(saved.DesignationId) : "",
+      );
+      const savedOffice = offices.find(
+        (row) =>
+          String(row.Description || "") === String(saved?.OfficeDescription || ""),
+      );
+      setStampOfficeId(savedOffice ? String(savedOffice.OfficeId) : "");
+      setStampSide(saved?.Side === "left" ? "left" : "right");
+    } catch (err) {
+      alert(err.response?.data?.message || "The stamp choices could not be loaded.");
+    }
+  };
+
+  const saveCreateStamp = async () => {
+    if (!stampDesignationId) {
+      alert("Select Designation.");
+      return;
+    }
+    if (!stampOfficeId) {
+      alert("Select Office.");
+      return;
+    }
+    if (stampSide !== "left" && stampSide !== "right") {
+      alert("Select Side Right or Left.");
+      return;
+    }
+    setStampSaving(true);
+    try {
+      await axios.post(`${API_BASE}/api/report-stamp`, {
+        userId: currentUser?.UserId,
+        designationId: Number(stampDesignationId),
+        officeId: Number(stampOfficeId),
+        side: stampSide,
+      });
+      alert("Stamp saved. It will be printed at the end of each report.");
+      setStampOpen(false);
+    } catch (err) {
+      alert(err.response?.data?.message || "The stamp could not be saved.");
+    } finally {
+      setStampSaving(false);
     }
   };
 
@@ -9214,6 +9391,7 @@ export default function HomePage() {
           params: {
             projectId: selectedProjectId,
             subWorkId: selectedSubWorkId,
+            userId: currentUser?.UserId,
           },
           responseType: "blob",
         },
@@ -9259,6 +9437,7 @@ export default function HomePage() {
       const params = {
         ssrYearId: printSsrYearId,
         regionId: printSsrRegionId,
+        userId: currentUser?.UserId,
       };
       if (printNeedsOrganisation) {
         params.organizationId = printSsrOrganizationId;
@@ -9618,6 +9797,69 @@ export default function HomePage() {
     }
     loadUserTrackRecord(userTrackOrgId, userTrackUserId);
   }, [activeMaster, userTrackOrgId, userTrackUserId]);
+
+  const loadOffices = async () => {
+    if (!currentUser?.UserId) return;
+    setLoadingOffices(true);
+    try {
+      const res = await axios.get(`${API_BASE}/api/master-offices`, {
+        params: { userId: currentUser.UserId },
+      });
+      setOfficeList(Array.isArray(res.data) ? res.data : []);
+    } catch (error) {
+      setMessage(
+        `Office load failed: ${error.response?.data?.message || error.message}`,
+      );
+    } finally {
+      setLoadingOffices(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeMaster !== "office-master") return;
+    loadOffices();
+  }, [activeMaster, currentUser?.UserId]);
+
+  const onOfficeSubmit = async (e) => {
+    e.preventDefault();
+    const description = officeDescription.trim();
+    if (!description) {
+      alert("Description is required.");
+      return;
+    }
+    const isEdit = Boolean(editingOfficeId);
+    if (
+      !window.confirm(
+        `Do you want to ${isEdit ? "update this office" : "save this office"}?`,
+      )
+    ) {
+      return;
+    }
+    setSavingOffice(true);
+    try {
+      const url = isEdit
+        ? `${API_BASE}/api/master-offices/${editingOfficeId}`
+        : `${API_BASE}/api/master-offices`;
+      const res = await axios({
+        method: isEdit ? "put" : "post",
+        url,
+        data: { userId: currentUser?.UserId, description },
+      });
+      if (res.status >= 400) {
+        throw new Error(res.data?.message || "Failed to save.");
+      }
+      setOfficeDescription("");
+      setEditingOfficeId(null);
+      setMessage(isEdit ? "Office updated." : "Office saved.");
+      await loadOffices();
+    } catch (error) {
+      setMessage(
+        `Office save failed: ${error.response?.data?.message || error.message}`,
+      );
+    } finally {
+      setSavingOffice(false);
+    }
+  };
 
   useEffect(() => {
     if (activeMaster !== "measurement-groups") return;
@@ -12970,6 +13212,93 @@ export default function HomePage() {
                     ) : (
                       <EmptyRow colSpan={9}>
                         No subcategories for this SSR Category.
+                      </EmptyRow>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+
+          {/* ── Office Master ── */}
+          {activeMaster === "office-master" && (
+            <Card
+              eyebrow="Master · Office"
+              title={
+                editingOfficeId
+                  ? `Edit office #${editingOfficeId}`
+                  : "Office Master"
+              }
+              subtitle="Offices for your organisation. Description is entered here. The signed-in user and organisation are saved with it."
+            >
+              <FormShell onSubmit={onOfficeSubmit}>
+                <div style={{ maxWidth: 520 }}>
+                  <Field label="Description" required>
+                    <input
+                      value={officeDescription}
+                      onChange={(e) => setOfficeDescription(e.target.value)}
+                      required
+                      style={inputStyle}
+                    />
+                  </Field>
+                </div>
+                <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
+                  <PrimaryButton disabled={savingOffice}>
+                    {savingOffice
+                      ? "Saving…"
+                      : editingOfficeId
+                        ? "Update office"
+                        : "Save office"}
+                  </PrimaryButton>
+                  {editingOfficeId && (
+                    <SecondaryButton
+                      onClick={() => {
+                        setEditingOfficeId(null);
+                        setOfficeDescription("");
+                      }}
+                    >
+                      Cancel edit
+                    </SecondaryButton>
+                  )}
+                </div>
+              </FormShell>
+              <div
+                style={{
+                  overflowX: "auto",
+                  border: `1px solid ${theme.colors.line}`,
+                  borderRadius: 10,
+                }}
+              >
+                <table className="wrms-table">
+                  <thead>
+                    <tr>
+                      <th>Description</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {loadingOffices ? (
+                      <EmptyRow colSpan={2}>Loading…</EmptyRow>
+                    ) : officeList.length ? (
+                      officeList.map((row) => (
+                        <tr key={row.OfficeId}>
+                          <td>{row.Description}</td>
+                          <td>
+                            <GhostIconButton
+                              tone={theme.colors.accent}
+                              onClick={() => {
+                                setEditingOfficeId(row.OfficeId);
+                                setOfficeDescription(row.Description || "");
+                              }}
+                            >
+                              ✎ Edit
+                            </GhostIconButton>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <EmptyRow colSpan={2}>
+                        No offices yet — add one above.
                       </EmptyRow>
                     )}
                   </tbody>
@@ -16867,6 +17196,28 @@ export default function HomePage() {
                     >
                     <Button
                       type="button"
+                      color="primary"
+                      variant="solid"
+                      disabled={
+                        Number(currentUser?.OrganizationId) !==
+                        INDIVIDUAL_ORGANIZATION_ID
+                      }
+                      onClick={openCreateStamp}
+                      title={
+                        Number(currentUser?.OrganizationId) ===
+                        INDIVIDUAL_ORGANIZATION_ID
+                          ? "Create the stamp printed at the end of each report"
+                          : "Create Stamp is available only for Organization 3"
+                      }
+                      sx={{
+                        fontSize: 13,
+                        textTransform: "none",
+                      }}
+                    >
+                      Create Stamp
+                    </Button>
+                    <Button
+                      type="button"
                       color="danger"
                       variant="solid"
                       disabled={!isSuperAdminUser(currentUser)}
@@ -19392,6 +19743,221 @@ export default function HomePage() {
           userId={currentUser?.UserId}
         />
       )}
+      <Modal open={recapPrepOpen} onClose={closeRecapPreparation}>
+        <ModalDialog
+          sx={{
+            width: 760,
+            maxWidth: "94vw",
+            maxHeight: "88vh",
+            overflow: "auto",
+          }}
+        >
+          <Typography
+            level="title-lg"
+            sx={{ textAlign: "center", textDecoration: "underline" }}
+          >
+            Recapitulation Sheet
+          </Typography>
+          <Typography level="body-sm" sx={{ textAlign: "center", mt: 0.75 }}>
+            Select Radio Button for Work Portion
+          </Typography>
+          {(() => {
+            const subTotal = recapPrepRows.reduce(
+              (sum, row) => sum + (Number(row.amount) || 0),
+              0,
+            );
+            const chargeLines = recapCharges
+              .map((charge) =>
+                recapChargeLine(charge, recapPrepRows, recapOptions),
+              )
+              .filter(Boolean);
+            const grandTotal = chargeLines.reduce(
+              (sum, line) => sum + line.amount,
+              subTotal,
+            );
+            const moneyRow = (keyName, label, amount, bold = false) => (
+              <div
+                key={keyName}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 16,
+                  padding: "6px 0 6px 36px",
+                  fontWeight: bold ? 700 : 500,
+                }}
+              >
+                <span>{label}</span>
+                <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                  {formatRupees(amount)}
+                </span>
+              </div>
+            );
+            return (
+              <div style={{ marginTop: 16, color: theme.colors.ink }}>
+                {recapPrepRows.map((row, index) => (
+                  <div
+                    key={row.subWorkId}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      padding: "7px 0",
+                    }}
+                  >
+                    <span style={{ width: 24, fontWeight: 700 }}>{index + 1}</span>
+                    <input
+                      type="radio"
+                      checked={row.isWorkPortion}
+                      title="IsWorkPortion"
+                      aria-label={`IsWorkPortion for ${row.label}`}
+                      onChange={() => {}}
+                      onClick={() =>
+                        setRecapPrepRows((prev) =>
+                          prev.map((item) =>
+                            item.subWorkId === row.subWorkId
+                              ? { ...item, isWorkPortion: !item.isWorkPortion }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                    <span style={{ flex: 1 }}>{row.label}</span>
+                    <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                      {formatRupees(row.amount)}
+                    </span>
+                  </div>
+                ))}
+                <div
+                  style={{
+                    borderTop: "1px dashed #8aa0b8",
+                    margin: "10px 0",
+                  }}
+                />
+                {moneyRow("total", "Total Amount", subTotal)}
+                {chargeLines.map((line, index) =>
+                  moneyRow(`charge-${index}`, line.label, line.amount),
+                )}
+                <div
+                  style={{
+                    borderTop: "1px dashed #8aa0b8",
+                    margin: "10px 0",
+                  }}
+                />
+                {moneyRow("grand", "Grand Total", grandTotal, true)}
+                {moneyRow("round", "Round off", Math.round(grandTotal))}
+              </div>
+            );
+          })()}
+          <Typography level="title-sm" sx={{ mt: 2, mb: 1 }}>
+            Additional charges
+          </Typography>
+          <div style={{ display: "grid", gap: 14 }}>
+            {recapCharges.map((charge, index) => (
+              <div
+                key={charge.key}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1.4fr 0.7fr auto",
+                  gap: 12,
+                  alignItems: "end",
+                }}
+              >
+                <Field label="Description">
+                  <select
+                    value={charge.recapId}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setRecapCharges((prev) =>
+                        prev.map((item) =>
+                          item.key === charge.key
+                            ? { ...item, recapId: value }
+                            : item,
+                        ),
+                      );
+                    }}
+                    style={inputStyle}
+                  >
+                    <option value="">Select Description</option>
+                    {recapOptions.map((option) => (
+                      <option key={option.RecapId} value={option.RecapId}>
+                        {option.Description}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Percentage">
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={charge.percentage}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setRecapCharges((prev) =>
+                        prev.map((item) =>
+                          item.key === charge.key
+                            ? { ...item, percentage: value }
+                            : item,
+                        ),
+                      );
+                    }}
+                    style={inputStyle}
+                  />
+                </Field>
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    fontWeight: 600,
+                    minHeight: 42,
+                  }}
+                >
+                  <input
+                    type="radio"
+                    checked={charge.applyOnWorkPortion}
+                    title="Apply On Work Portion"
+                    aria-label={`Apply On Work Portion for charge ${index + 1}`}
+                    onChange={() => {}}
+                    onClick={() =>
+                      setRecapCharges((prev) =>
+                        prev.map((item) =>
+                          item.key === charge.key
+                            ? {
+                                ...item,
+                                applyOnWorkPortion: !item.applyOnWorkPortion,
+                              }
+                            : item,
+                        ),
+                      )
+                    }
+                  />
+                  Apply On Work Portion
+                </label>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+            <SecondaryButton
+              type="button"
+              onClick={() =>
+                setRecapCharges((prev) => [...prev, blankRecapCharge()])
+              }
+            >
+              Add another
+            </SecondaryButton>
+            <PrimaryButton
+              type="button"
+              onClick={handleShowRecapReport}
+              disabled={recapPrepSaving}
+            >
+              {recapPrepSaving ? "Preparing report…" : "Show Report"}
+            </PrimaryButton>
+            <SecondaryButton type="button" onClick={closeRecapPreparation}>
+              Close
+            </SecondaryButton>
+          </div>
+        </ModalDialog>
+      </Modal>
       <Modal
         open={exportExcelChoiceOpen}
         onClose={() => setExportExcelChoiceOpen(false)}
@@ -19421,6 +19987,88 @@ export default function HomePage() {
           </Box>
         </ModalDialog>
       </Modal>
+      <Modal open={stampOpen} onClose={() => !stampSaving && setStampOpen(false)}>
+        <ModalDialog sx={{ width: 480, maxWidth: "94vw" }}>
+          <Typography level="title-md">Create Stamp</Typography>
+          <Typography level="body-sm" sx={{ mt: 0.5, mb: 1.5 }}>
+            These two lines are printed at the end of each report, on the
+            selected side.
+          </Typography>
+          <div style={{ display: "grid", gap: 14 }}>
+            <Field label="Select Designation">
+              <select
+                value={stampDesignationId}
+                onChange={(e) => setStampDesignationId(e.target.value)}
+                style={inputStyle}
+              >
+                <option value="">Select Designation</option>
+                {stampDesignations.map((row) => (
+                  <option key={row.DesignationId} value={row.DesignationId}>
+                    {row.DesignationName}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Select Office">
+              <select
+                value={stampOfficeId}
+                onChange={(e) => setStampOfficeId(e.target.value)}
+                style={inputStyle}
+              >
+                <option value="">Select Office</option>
+                {stampOffices.map((row) => (
+                  <option key={row.OfficeId} value={row.OfficeId}>
+                    {row.Description}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div>
+              <div style={{ fontWeight: 600, marginBottom: 8 }}>
+                Select Side Right or Left
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  width: "70%",
+                }}
+              >
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  <input
+                    type="radio"
+                    name="stampSide"
+                    checked={stampSide === "left"}
+                    onChange={() => setStampSide("left")}
+                  />
+                  Left
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  <input
+                    type="radio"
+                    name="stampSide"
+                    checked={stampSide === "right"}
+                    onChange={() => setStampSide("right")}
+                  />
+                  Right
+                </label>
+              </div>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+            <PrimaryButton type="button" onClick={saveCreateStamp} disabled={stampSaving}>
+              {stampSaving ? "Saving…" : "Save Stamp"}
+            </PrimaryButton>
+            <SecondaryButton
+              type="button"
+              onClick={() => setStampOpen(false)}
+              disabled={stampSaving}
+            >
+              Close
+            </SecondaryButton>
+          </div>
+        </ModalDialog>
+      </Modal>
       <GenerateReportModal
         open={generateReportModalOpen}
         onClose={() => setGenerateReportModalOpen(false)}
@@ -19428,6 +20076,7 @@ export default function HomePage() {
         works={estimationWorksList}
         defaultWorkId={selectedProjectId}
         reportType={generateReportType}
+        userId={currentUser?.UserId}
       />
       <ImportCivilEstimateModal
         open={importCivilEstimateOpen}

@@ -25,6 +25,7 @@ export default function GenerateReportModal({
   works, // [{ MasterWorkId, WorkName }, ...]
   defaultWorkId, // optional — pre-select whatever Work the user already has selected
   reportType = "abstract", // "abstract" | "measurement"
+  userId,
 }) {
   const [allSubWorks, setAllSubWorks] = useState([]);
   const [loadingSubWorks, setLoadingSubWorks] = useState(false);
@@ -125,6 +126,7 @@ export default function GenerateReportModal({
         projectId: Number(selectedWorkId),
         subWorkId: selectedSubWorkId, // "all" or a specific SubWorkId
       });
+      if (userId) params.set("userId", String(userId));
 
       const res = await fetch(`${API_BASE}${endpoint}?${params.toString()}`);
 
