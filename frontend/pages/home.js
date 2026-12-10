@@ -7540,6 +7540,21 @@ export default function HomePage() {
     }
   };
 
+  const openUserWorksFromTrack = async (row) => {
+    const orgId = String(userTrackOrgId || "");
+    const sessionUserId = row?.UserId ? String(row.UserId) : "";
+    if (!orgId || !sessionUserId) return;
+    setActiveMaster("works");
+    setWorkMasterFilterOrgId(orgId);
+    setWorkMasterFilterUserId("");
+    setWorkMasterList([]);
+    resetWorkEdit();
+    await loadWorkMasterUsers(orgId);
+    await loadWorkMasterProjects(orgId);
+    setWorkMasterFilterUserId(sessionUserId);
+    await loadWorkMasterList(orgId, sessionUserId);
+  };
+
   const loadCountries = async () => {
     try {
       const res = await axios.get(`${API_BASE}/api/countries`);
@@ -15507,6 +15522,7 @@ export default function HomePage() {
                         { process: "ARCHITECTURE", label: "Architecture" },
                         { process: "USER_TRACK", label: "Logic Document" },
                         { process: "COMMIT_PUSH", label: "Commit & Push" },
+                        { process: "EMAIL_LOGIC", label: "E-Mail Logic" },
                       ]);
                       setLogicDocProcess("");
                     }}
@@ -15603,6 +15619,7 @@ export default function HomePage() {
                           <th>Login Time</th>
                           <th>Logout Time</th>
                           <th>Session Time</th>
+                          <th>Works</th>
                           <th>Latitude</th>
                           <th>Longitude</th>
                           <th>SessionStatus</th>
@@ -15612,7 +15629,7 @@ export default function HomePage() {
                       </thead>
                       <tbody>
                         {loadingUserTrack ? (
-                          <EmptyRow colSpan={userTrackUserId ? 9 : 10}>
+                          <EmptyRow colSpan={userTrackUserId ? 10 : 11}>
                             Loading session log…
                           </EmptyRow>
                         ) : userTrackRows.length ? (
@@ -15629,6 +15646,24 @@ export default function HomePage() {
                                   row.LoginDateTime,
                                   row.LogoutDateTime,
                                 )}
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  onClick={() => openUserWorksFromTrack(row)}
+                                  style={{
+                                    background: "none",
+                                    border: "none",
+                                    padding: 0,
+                                    color: theme.colors.accent,
+                                    fontWeight: 700,
+                                    textDecoration: "underline",
+                                    cursor: "pointer",
+                                    font: "inherit",
+                                  }}
+                                >
+                                  {Number(row.WorkCount) || 0}
+                                </button>
                               </td>
                               <td>
                                 {row.Latitude === null ||
@@ -15648,7 +15683,7 @@ export default function HomePage() {
                             </tr>
                           ))
                         ) : (
-                          <EmptyRow colSpan={userTrackUserId ? 9 : 10}>
+                          <EmptyRow colSpan={userTrackUserId ? 10 : 11}>
                             No session log found for this selection.
                           </EmptyRow>
                         )}

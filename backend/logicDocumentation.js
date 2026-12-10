@@ -41,6 +41,10 @@ const LOGIC_DOCUMENTS = {
     file: "CommitAndPush.md",
     title: "Commit & Push",
   },
+  EMAIL_LOGIC: {
+    file: "EmailLogic.md",
+    title: "E-Mail Logic",
+  },
   PROCEDURE: {
     file: "Procedure.md",
     title: "Procedure",

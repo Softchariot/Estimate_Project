@@ -4191,9 +4191,15 @@ app.get("/api/user-log-track", async (req, res) => {
       `SELECT t."UserLogTrackId", t."UserId", u."UserName",
               t."LoginDateTime", t."LogoutDateTime",
               t."Latitude", t."Longitude",
-              t."SessionStatus", t."DeviceType", t."Browser"
+              t."SessionStatus", t."DeviceType", t."Browser",
+              COALESCE(wc."WorkCount", 0) AS "WorkCount"
        FROM public."UserLogTrack" t
        INNER JOIN public."MasterUser" u ON u."UserId" = t."UserId"
+       LEFT JOIN (
+         SELECT "UserId", COUNT(*)::int AS "WorkCount"
+         FROM "MasterWork"
+         GROUP BY "UserId"
+       ) wc ON wc."UserId" = t."UserId"
        WHERE t."OrganizationId" = $1
          AND ($2::bigint IS NULL OR t."UserId" = $2)
        ORDER BY t."LoginDateTime" DESC`,
