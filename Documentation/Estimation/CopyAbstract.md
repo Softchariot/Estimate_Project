@@ -1,6 +1,6 @@
-# Functionality – Logic of Copy Abstract
+# Functionality – Logic of Copy Work
 
-**Copy Abstract** is on the Estimation screen, immediately to the left of **IMPORT**. The button is visible to every user. It is enabled only for SuperAdmin, and only after a work is selected.
+**Copy Work** is on the Estimation screen, immediately to the left of **IMPORT**. The button is visible and usable for every signed-in user after a work is selected.
 
 ## What the button does
 
@@ -27,8 +27,13 @@ These fields are left blank on the copy:
 - Group percentage
 - Group sequence
 
-Measurements, leads, materials, and standard additions are not copied.
+After the abstract rows are written, the source work’s other records are copied onto the new work:
 
-4. The screen says **Abstract Copy of Selected Work successfully created**, then refreshes the work list.
+- Each measurement in `WorkMeasurement` is copied onto the matching abstract line. Description, quantity, remarks, number, length, breadth, height, sequence, and measurement group are copied. The new rows point at the copied abstract.
+- Each lead in `WorkLead` is copied, with the same material, lead, unit, quarry, remarks, and distance.
+- Each material in `WorkMaterial` is copied onto the matching sub-work, with the same item, sequence, component, unit, lead, amount, and remarks.
+- Each standard addition in `WorkStandardAddition` is copied, with the same region, description, percentage, lead flag, and labour cess.
 
-The server checks again that the signed-in user is SuperAdmin before the copy starts.
+4. The screen says **Copy of Selected Work successfully created**, then refreshes the work list.
+
+A user can copy a work they created. An Organisation Admin can also copy a work created by a user in their organisation. SuperAdmin can copy any selected work. The server checks the signed-in user before the copy starts.

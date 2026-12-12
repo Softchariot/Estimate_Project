@@ -2241,27 +2241,48 @@ app.post("/api/copy-work-abstract", async (req, res) => {
     return res.status(400).json({ message: "User is required." });
   }
 
-  try {
-    await assertSuperAdminActor(
-      userId,
-      "Copy Abstract is available to SuperAdmin only.",
-    );
-  } catch (err) {
-    return res.status(err.status || 500).json({ message: err.message });
+  const actorResult = await pool.query(
+    `SELECT u."UserId", u."OrganizationId", uc."UserCategoryName"
+     FROM "MasterUser" u
+     LEFT JOIN "MasterUserCategory" uc
+       ON uc."UserCategoryId" = u."UserCategoryId"
+     WHERE u."UserId" = $1
+       AND COALESCE(u."MarkForDeletion", false) = false`,
+    [userId],
+  );
+  const actor = actorResult.rows[0];
+  if (!actor) {
+    return res.status(403).json({ message: "User was not found." });
   }
+  const actorCategory = String(actor.UserCategoryName || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "");
 
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     const source = await client.query(
-      `SELECT "MasterWorkId", "WorkName", "ProjectId"
-       FROM "MasterWork"
-       WHERE "MasterWorkId" = $1`,
+      `SELECT w."MasterWorkId", w."WorkName", w."ProjectId", w."UserId",
+              owner."OrganizationId" AS "OwnerOrganizationId"
+       FROM "MasterWork" w
+       LEFT JOIN "MasterUser" owner ON owner."UserId" = w."UserId"
+       WHERE w."MasterWorkId" = $1`,
       [sourceWorkId],
     );
     if (!source.rows[0]) {
       await client.query("ROLLBACK");
       return res.status(404).json({ message: "Selected Work was not found." });
+    }
+    const ownsWork = Number(source.rows[0].UserId) === Number(actor.UserId);
+    const orgAdminOfWork =
+      actorCategory === "orgadmin" &&
+      Number(actor.OrganizationId) === Number(source.rows[0].OwnerOrganizationId);
+    if (actorCategory !== "superadmin" && !ownsWork && !orgAdminOfWork) {
+      await client.query("ROLLBACK");
+      return res.status(403).json({
+        message: "You can copy only a work you are allowed to use.",
+      });
     }
 
     const sourceName = String(source.rows[0].WorkName || "").trim();
@@ -2298,33 +2319,132 @@ app.post("/api/copy-work-abstract", async (req, res) => {
     }
 
     let abstractsCopied = 0;
+    let measurementsCopied = 0;
     if (oldSubIds.length > 0) {
       const copied = await client.query(
-        `INSERT INTO "WorkAbstract"
-          ("ProjectId", "WorkId", "SubWorkId", "ItemId", "Sequence",
-           "IsRA", "FinalRate", "Comment", "GroupId",
-           "GroupPercentage", "GroupSequence")
-         SELECT wa."ProjectId", $1, mapped.new_id, wa."ItemId", wa."Sequence",
-                COALESCE(wa."IsRA", false), i."CompletedRate",
-                NULL, NULL, NULL, NULL
-         FROM "WorkAbstract" wa
-         JOIN (
-           SELECT * FROM unnest($2::int[], $3::int[]) AS mapped(old_id, new_id)
-         ) mapped ON mapped.old_id = wa."SubWorkId"
-         LEFT JOIN "MasterItem" i ON i."ItemId" = wa."ItemId"
-         WHERE wa."WorkId" = $4`,
+        `WITH src AS (
+           SELECT wa."WorkAbstractId",
+                  wa."ProjectId",
+                  mapped.new_id AS new_sub_id,
+                  wa."ItemId",
+                  wa."Sequence",
+                  COALESCE(wa."IsRA", false) AS "IsRA",
+                  i."CompletedRate" AS "FinalRate",
+                  ROW_NUMBER() OVER (
+                    PARTITION BY mapped.new_id, wa."ItemId", wa."Sequence"
+                    ORDER BY wa."WorkAbstractId"
+                  ) AS rn
+           FROM "WorkAbstract" wa
+           JOIN unnest($2::int[], $3::int[]) AS mapped(old_id, new_id)
+             ON mapped.old_id = wa."SubWorkId"
+           LEFT JOIN "MasterItem" i ON i."ItemId" = wa."ItemId"
+           WHERE wa."WorkId" = $4
+         ),
+         ins AS (
+           INSERT INTO "WorkAbstract"
+             ("ProjectId", "WorkId", "SubWorkId", "ItemId", "Sequence",
+              "IsRA", "FinalRate", "Comment", "GroupId",
+              "GroupPercentage", "GroupSequence")
+           SELECT src."ProjectId", $1, src.new_sub_id, src."ItemId", src."Sequence",
+                  src."IsRA", src."FinalRate",
+                  NULL, NULL, NULL, NULL
+           FROM src
+           RETURNING "WorkAbstractId", "SubWorkId", "ItemId", "Sequence"
+         ),
+         ins_numbered AS (
+           SELECT ins.*,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY ins."SubWorkId", ins."ItemId", ins."Sequence"
+                    ORDER BY ins."WorkAbstractId"
+                  ) AS rn
+           FROM ins
+         ),
+         meas AS (
+           INSERT INTO "WorkMeasurement"
+             ("WorkAbstractId", "Description", "Quantity", "Remarks",
+              "Number", "Length", "Breadth", "Height", "Sequence", "GroupId")
+           SELECT n."WorkAbstractId",
+                  COALESCE(wm."Description", ''),
+                  wm."Quantity",
+                  wm."Remarks",
+                  wm."Number",
+                  wm."Length",
+                  wm."Breadth",
+                  wm."Height",
+                  wm."Sequence",
+                  wm."GroupId"
+           FROM src s
+           JOIN ins_numbered n
+             ON n."SubWorkId" = s.new_sub_id
+            AND n."ItemId" IS NOT DISTINCT FROM s."ItemId"
+            AND n."Sequence" IS NOT DISTINCT FROM s."Sequence"
+            AND n.rn = s.rn
+           JOIN "WorkMeasurement" wm
+             ON wm."WorkAbstractId" = s."WorkAbstractId"
+           RETURNING "MeasurementId"
+         )
+         SELECT (SELECT COUNT(*)::int FROM ins) AS abstracts,
+                (SELECT COUNT(*)::int FROM meas) AS measurements`,
         [newWorkId, oldSubIds, newSubIds, sourceWorkId],
       );
-      abstractsCopied = copied.rowCount || 0;
+      abstractsCopied = Number(copied.rows[0]?.abstracts || 0);
+      measurementsCopied = Number(copied.rows[0]?.measurements || 0);
     }
+
+    const leadsCopied = await client.query(
+      `INSERT INTO "WorkLead"
+         ("MasterWorkId", "MaterialId", "Lead", "MaterialUnitId",
+          "QuaryName", "Remarks", "LeadDistanceKm")
+       SELECT $1, "MaterialId", "Lead", "MaterialUnitId",
+              "QuaryName", "Remarks", "LeadDistanceKm"
+       FROM "WorkLead"
+       WHERE "MasterWorkId" = $2`,
+      [newWorkId, sourceWorkId],
+    );
+    const materialsCopied = await client.query(
+      `INSERT INTO "WorkMaterial"
+         ("WorkId", "SubWorkId", "ItemId", "Sequence", "MaterialId",
+          "Component", "UnitId", "LeadDistanceKm", "Lead", "Amount", "Remarks")
+       SELECT $1,
+              mapped.new_id,
+              wm."ItemId",
+              wm."Sequence",
+              wm."MaterialId",
+              wm."Component",
+              wm."UnitId",
+              wm."LeadDistanceKm",
+              wm."Lead",
+              wm."Amount",
+              wm."Remarks"
+       FROM "WorkMaterial" wm
+       LEFT JOIN unnest($2::int[], $3::int[]) AS mapped(old_id, new_id)
+         ON mapped.old_id = wm."SubWorkId"
+       WHERE wm."WorkId" = $4
+         AND (wm."SubWorkId" IS NULL OR mapped.new_id IS NOT NULL)`,
+      [newWorkId, oldSubIds, newSubIds, sourceWorkId],
+    );
+    const additionsCopied = await client.query(
+      `INSERT INTO "WorkStandardAddition"
+         ("MasterWorkId", "SSRRegionId", "Description", "Percentage",
+          "ApplyForLead", "ApplyLabourCess", "LabourCess")
+       SELECT $1, "SSRRegionId", "Description", "Percentage",
+              "ApplyForLead", "ApplyLabourCess", "LabourCess"
+       FROM "WorkStandardAddition"
+       WHERE "MasterWorkId" = $2`,
+      [newWorkId, sourceWorkId],
+    );
 
     await client.query("COMMIT");
     return res.status(201).json({
-      message: "Abstract Copy of Selected Work successfully created",
+      message: "Copy of Selected Work successfully created",
       workId: newWorkId,
       workName: created.rows[0].WorkName,
       subWorks: newSubIds.length,
       abstracts: abstractsCopied,
+      measurements: measurementsCopied,
+      leads: leadsCopied.rowCount || 0,
+      materials: materialsCopied.rowCount || 0,
+      standardAdditions: additionsCopied.rowCount || 0,
     });
   } catch (err) {
     try {
@@ -2371,20 +2491,24 @@ async function assertSuperAdminActor(userId, deniedMessage) {
 
 app.get("/api/works-for-delete", async (req, res) => {
   const organizationId = Number(req.query.organizationId);
+  const ownerUserId = Number(req.query.ownerUserId);
   try {
     await assertSuperAdminActor(req.query.userId);
     if (!organizationId) {
       return res.status(400).json({ message: "Organisation is required." });
     }
+    if (!ownerUserId) {
+      return res.status(400).json({ message: "User is required." });
+    }
     const result = await pool.query(
       `SELECT w."MasterWorkId", w."WorkName", u."UserName"
        FROM "MasterWork" w
-       LEFT JOIN "MasterUser" u ON u."UserId" = w."UserId"
+       INNER JOIN "MasterUser" u ON u."UserId" = w."UserId"
        WHERE u."OrganizationId" = $1
-       ORDER BY u."UserName" ASC NULLS LAST,
-                w."WorkName" ASC,
+         AND w."UserId" = $2
+       ORDER BY w."WorkName" ASC,
                 w."MasterWorkId" ASC`,
-      [organizationId],
+      [organizationId, ownerUserId],
     );
     return res.json({ data: result.rows });
   } catch (err) {
@@ -2720,6 +2844,80 @@ app.put("/api/master-works/:id", async (req, res) => {
     return res.status(500).json({ message: err.message });
   } finally {
     client.release();
+  }
+});
+
+app.post("/api/master-works/:id/mark-for-deletion", async (req, res) => {
+  const workId = Number(req.params.id);
+  const actorId = Number(req.body?.userId);
+  if (!workId) {
+    return res.status(400).json({ message: "A work is required." });
+  }
+  if (!actorId) {
+    return res.status(400).json({ message: "User is required." });
+  }
+
+  try {
+    const actorResult = await pool.query(
+      `SELECT u."UserId", u."OrganizationId", uc."UserCategoryName"
+       FROM "MasterUser" u
+       LEFT JOIN "MasterUserCategory" uc
+         ON uc."UserCategoryId" = u."UserCategoryId"
+       WHERE u."UserId" = $1
+         AND COALESCE(u."MarkForDeletion", false) = false`,
+      [actorId],
+    );
+    const actor = actorResult.rows[0];
+    if (!actor) {
+      return res.status(403).json({ message: "User was not found." });
+    }
+    const category = String(actor.UserCategoryName || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, "");
+    if (category === "superadmin") {
+      return res.status(403).json({
+        message: "SuperAdmin deletes a work permanently from Delete Work.",
+      });
+    }
+
+    const workResult = await pool.query(
+      `SELECT w."MasterWorkId", w."WorkName", w."UserId",
+              owner."OrganizationId" AS "OwnerOrganizationId"
+       FROM "MasterWork" w
+       LEFT JOIN "MasterUser" owner ON owner."UserId" = w."UserId"
+       WHERE w."MasterWorkId" = $1`,
+      [workId],
+    );
+    const work = workResult.rows[0];
+    if (!work) {
+      return res.status(404).json({ message: "Work was not found." });
+    }
+
+    const ownsWork = Number(work.UserId) === actorId;
+    const orgAdminOfWork =
+      category === "orgadmin" &&
+      Number(actor.OrganizationId) === Number(work.OwnerOrganizationId);
+    if (!ownsWork && !orgAdminOfWork) {
+      return res.status(403).json({
+        message: "You can mark only your own work for deletion.",
+      });
+    }
+
+    const updated = await pool.query(
+      `UPDATE "MasterWork"
+       SET "MarkForDeletion" = true
+       WHERE "MasterWorkId" = $1
+       RETURNING "MasterWorkId", "WorkName", "MarkForDeletion"`,
+      [workId],
+    );
+    return res.json({
+      message: "Work marked for deletion.",
+      data: updated.rows[0],
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: err.message });
   }
 });
 

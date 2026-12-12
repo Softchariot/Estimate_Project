@@ -15,7 +15,7 @@ const LOGIC_DOCUMENTS = {
   },
   COPY_ABSTRACT: {
     file: "CopyAbstract.md",
-    title: "Copy Abstract",
+    title: "Copy Work",
   },
   IMPORT: {
     file: "Import.md",

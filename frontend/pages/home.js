@@ -933,9 +933,10 @@ function RequiredLabel({ children }) {
   );
 }
 
-function Card({ eyebrow, title, subtitle, titleAction, children, style }) {
+function Card({ eyebrow, title, subtitle, titleAction, children, style, id }) {
   return (
     <section
+      id={id}
       style={{
         background: theme.colors.surface,
         border: `1px solid ${theme.colors.line}`,
@@ -5186,6 +5187,8 @@ export default function HomePage() {
   const [stampSaving, setStampSaving] = useState(false);
   const [deleteWorkOpen, setDeleteWorkOpen] = useState(false);
   const [deleteWorkOrgId, setDeleteWorkOrgId] = useState("");
+  const [deleteWorkUserId, setDeleteWorkUserId] = useState("");
+  const [deleteWorkUsers, setDeleteWorkUsers] = useState([]);
   const [deleteWorkList, setDeleteWorkList] = useState([]);
   const [loadingDeleteWorks, setLoadingDeleteWorks] = useState(false);
   const [purgingWorkId, setPurgingWorkId] = useState(0);
@@ -7826,6 +7829,10 @@ export default function HomePage() {
   };
 
   const startUserMasterEdit = async (user) => {
+    document.getElementById("user-master-card")?.scrollIntoView({
+      behavior: "auto",
+      block: "start",
+    });
     setEditingUserMasterId(user.UserId);
     setUserMasterForm({
       OrganizationId: user.OrganizationId ? String(user.OrganizationId) : "",
@@ -8359,10 +8366,6 @@ export default function HomePage() {
 
   const handleCopyAbstract = async () => {
     clearEstimationOutputs();
-    if (!isSuperAdminUser(currentUser)) {
-      alert("Copy Abstract is available to SuperAdmin only.");
-      return;
-    }
     if (!selectedProjectId) {
       alert("Please select a Work first.");
       return;
@@ -8384,13 +8387,13 @@ export default function HomePage() {
       });
       alert(
         res.data?.message ||
-          "Abstract Copy of Selected Work successfully created",
+          "Copy of Selected Work successfully created",
       );
       await loadWorksMaster();
     } catch (err) {
       console.error(err);
       alert(
-        `Copy Abstract failed: ${err.response?.data?.message || err.message}`,
+        `Copy Work failed: ${err.response?.data?.message || err.message}`,
       );
     }
   };
@@ -8791,22 +8794,87 @@ export default function HomePage() {
     }
   };
 
+  const markEstimationWorkForDeletion = async () => {
+    const workId = Number(selectedProjectId);
+    if (!workId) {
+      window.alert("Select Work first.");
+      return;
+    }
+    const work = estimationWorksList.find(
+      (row) => Number(row.MasterWorkId) === workId,
+    );
+    const label = work?.WorkName || "this work";
+    if (
+      !window.confirm(
+        "Do you really want to Delete the Work and its associated data",
+      )
+    ) {
+      return;
+    }
+    setPurgingWorkId(workId);
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/master-works/${workId}/mark-for-deletion`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: currentUser?.UserId }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        window.alert(data.message || "Could not mark the work for deletion.");
+        return;
+      }
+      setSelectedProjectId(0);
+      setSelectedSubWorkId(0);
+      setSubWorks([]);
+      await loadWorksMaster();
+      window.alert(`${label} has been Deleted`);
+    } catch (err) {
+      window.alert(err?.message || "Could not mark the work for deletion.");
+    } finally {
+      setPurgingWorkId(0);
+    }
+  };
+
   const openDeleteWork = () => {
-    if (!isSuperAdminUser(currentUser)) return;
+    if (!isSuperAdminUser(currentUser)) {
+      markEstimationWorkForDeletion();
+      return;
+    }
     setDeleteWorkOpen(true);
     setDeleteWorkOrgId("");
+    setDeleteWorkUserId("");
+    setDeleteWorkUsers([]);
     setDeleteWorkList([]);
     loadOrganizations();
   };
 
-  const loadWorksForDelete = async (organizationId) => {
+  const loadDeleteWorkUsers = async (organizationId) => {
     setDeleteWorkOrgId(organizationId);
+    setDeleteWorkUserId("");
+    setDeleteWorkUsers([]);
     setDeleteWorkList([]);
     if (!organizationId) return;
+    try {
+      const res = await axios.get(`${API_BASE}/api/org-users`, {
+        params: { organizationId },
+      });
+      setDeleteWorkUsers(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      window.alert(err.response?.data?.message || "Could not load users.");
+    }
+  };
+
+  const loadWorksForDelete = async (organizationId, ownerUserId) => {
+    setDeleteWorkUserId(ownerUserId);
+    setDeleteWorkList([]);
+    if (!organizationId || !ownerUserId) return;
     setLoadingDeleteWorks(true);
     try {
       const res = await fetch(
-        `${API_BASE}/api/works-for-delete?userId=${currentUser?.UserId}&organizationId=${organizationId}`,
+        `${API_BASE}/api/works-for-delete?userId=${currentUser?.UserId}&organizationId=${organizationId}&ownerUserId=${ownerUserId}`,
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -12065,6 +12133,7 @@ export default function HomePage() {
           {/* ── Users ── */}
           {activeMaster === "users" && isSuperAdmin && (
             <Card
+              id="user-master-card"
               eyebrow="Master · User"
               title={
                 editingUserMasterId
@@ -16796,7 +16865,7 @@ export default function HomePage() {
                           setLogicDocMenu([
                             { process: "GENERATE_ESTIMATE", label: "Generate Estimate" },
                             { process: "DELETE_WORK", label: "Delete Works" },
-                            { process: "COPY_ABSTRACT", label: "Copy Abstract" },
+                            { process: "COPY_ABSTRACT", label: "Copy Work" },
                             { process: "IMPORT", label: "Import" },
                             { process: "IMPORT_ESTIMATE", label: "Import Estimate" },
                             { process: "EXPORT_EXCEL", label: "Export To Excel" },
@@ -17255,12 +17324,12 @@ export default function HomePage() {
                       type="button"
                       color="danger"
                       variant="solid"
-                      disabled={!isSuperAdminUser(currentUser)}
+                      disabled={Boolean(purgingWorkId)}
                       onClick={openDeleteWork}
                       title={
                         isSuperAdminUser(currentUser)
-                          ? "Delete a work and its records"
-                          : "DELETE WORK is available to SuperAdmin only"
+                          ? "Permanently delete a work and its records"
+                          : "Mark the selected work for deletion"
                       }
                       sx={{
                         fontSize: 13,
@@ -17273,23 +17342,19 @@ export default function HomePage() {
                       type="button"
                       color="primary"
                       variant="solid"
-                      disabled={
-                        !isSuperAdminUser(currentUser) || !selectedProjectId
-                      }
+                      disabled={!selectedProjectId}
                       onClick={handleCopyAbstract}
                       title={
-                        !isSuperAdminUser(currentUser)
-                          ? "Copy Abstract is available to SuperAdmin only"
-                          : selectedProjectId
-                            ? "Copy the selected work abstract"
-                            : "Select Work first"
+                        selectedProjectId
+                          ? "Copy the selected work"
+                          : "Select Work first"
                       }
                       sx={{
                         fontSize: 13,
                         textTransform: "none",
                       }}
                     >
-                      Copy Abstract
+                      Copy Work
                     </Button>
                     <Button
                       type="button"
@@ -20134,11 +20199,11 @@ export default function HomePage() {
         <ModalDialog sx={{ width: 640, maxWidth: "94vw" }}>
           <Typography level="title-md">Delete Work</Typography>
           <Typography level="body-sm" sx={{ mt: 0.5 }}>
-            Select an organisation, then select a work. The user name is shown in brackets.
+            Select an organisation, then a user, then a work.
           </Typography>
           <select
             value={deleteWorkOrgId}
-            onChange={(event) => loadWorksForDelete(event.target.value)}
+            onChange={(event) => loadDeleteWorkUsers(event.target.value)}
             style={{ marginTop: 12, width: "100%", padding: "8px 10px" }}
           >
             <option value="">Select Organisation</option>
@@ -20148,11 +20213,28 @@ export default function HomePage() {
               </option>
             ))}
           </select>
+          <select
+            value={deleteWorkUserId}
+            onChange={(event) =>
+              loadWorksForDelete(deleteWorkOrgId, event.target.value)
+            }
+            disabled={!deleteWorkOrgId}
+            style={{ marginTop: 12, width: "100%", padding: "8px 10px" }}
+          >
+            <option value="">
+              {deleteWorkOrgId ? "Select User" : "Select Organisation first"}
+            </option>
+            {deleteWorkUsers.map((user) => (
+              <option key={user.UserId} value={user.UserId}>
+                {user.UserName || user.UserLoginName || user.UserId}
+              </option>
+            ))}
+          </select>
           <div style={{ marginTop: 12, maxHeight: 320, overflowY: "auto" }}>
-            {!deleteWorkOrgId ? null : loadingDeleteWorks ? (
+            {!deleteWorkOrgId || !deleteWorkUserId ? null : loadingDeleteWorks ? (
               <Typography level="body-sm">Loading works…</Typography>
             ) : deleteWorkList.length === 0 ? (
-              <Typography level="body-sm">No works found for this organisation.</Typography>
+              <Typography level="body-sm">No works found for this user.</Typography>
             ) : (
               deleteWorkList.map((work) => (
                 <Button
